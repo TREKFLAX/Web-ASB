@@ -1,0 +1,21 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "asb-management",
+  "main": "worker/index.mjs",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  // Solo se publica la carpeta public/. El resto del código nunca es accesible desde la web.
+  "assets": { "directory": "./public", "run_worker_first": ["/api/*", "/setup/*"] },
+  // Base de datos y archivos: Durable Objects con SQLite, incluidos en el plan gratuito.
+  "durable_objects": {
+    "bindings": [
+      { "name": "ASB_DB", "class_name": "AsbDatabase" },
+      { "name": "ASB_FILES", "class_name": "AsbFiles" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["AsbDatabase", "AsbFiles"] }],
+  "triggers": { "crons": ["17 5 * * *"] },
+  "observability": { "enabled": true }
+}

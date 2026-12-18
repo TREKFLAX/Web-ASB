@@ -1,0 +1,3 @@
+{ "name": "asb-test", "main": "test-worker.mjs", "compatibility_date": "2026-12-01", "compatibility_flags": ["nodejs_compat"],
+  "durable_objects": { "bindings": [{ "name": "ASB_DB", "class_name": "TestDatabase" }, { "name": "ASB_FILES", "class_name": "AsbFiles" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TestDatabase", "AsbFiles"] }] }

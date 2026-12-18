@@ -1,0 +1,2 @@
+# Solo para probar en tu ordenador (npm run dev). Copia este archivo como ".dev.vars".
+ASB_SETUP_SECRET=pon-aqui-una-cadena-de-24-caracteres-o-mas
