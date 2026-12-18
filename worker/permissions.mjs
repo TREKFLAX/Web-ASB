@@ -6,7 +6,7 @@ export const MODULES = {
   dashboard: 'Dashboard', personnel: 'Personal', fleet: 'Flota aérea', operations: 'Operaciones', flights: 'Horas de vuelo',
   certifications: 'Certificaciones', academy: 'Academia', discipline: 'Disciplina', documents: 'Documentación', announcements: 'Anuncios',
   calendar: 'Calendario', reports: 'Informes', audit: 'Auditoría', applications: 'Solicitudes', accounts: 'Cuentas',
-  settings: 'Configuración', backups: 'Copias de seguridad', armament: 'Artillado', logbook: 'Novedades', gallery: 'Foro de fotos',
+  settings: 'Configuración', backups: 'Copias de seguridad', armament: 'Artillado', logbook: 'Novedades', gallery: 'Foro de fotos', sanctions: 'Canal de sanciones', suggestions: 'Sugerencias',
 };
 
 export const can = (user, module, action = 'view') => user.rank_id === 7 || Boolean(user.permissions?.[module]?.[action]);

@@ -46,7 +46,7 @@ export async function logbook(el) {
 /* ---------- Foro de fotos ---------- */
 const photo = (id, size = 'full') => `/api/gallery/${id}/photo${size === 'thumb' ? '?size=thumb' : ''}`;
 /** Reduce la foto en el navegador y la convierte a JPEG: ocupa menos espacio y pierde los datos de ubicación de la cámara. */
-async function shrink(file, max, quality) {
+export async function shrink(file, max, quality) {
   const img = await createImageBitmap(file).catch(() => { throw Object.assign(new Error('No se ha podido leer la imagen. Usa JPG, PNG o WEBP.'), { status: 400 }); });
   const k = Math.min(1, max / Math.max(img.width, img.height)), w = Math.round(img.width * k), h = Math.round(img.height * k);
   const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -107,4 +107,80 @@ export async function ranking(el) {
     ${panel('Por departamento', html`<ul class="list">${r.departments.map((d, i) => html`<li><div class="row between"><b class="strong">${i + 1}. ${d.name}</b><span class="num strong">${fhours(d.hours)}</span></div><svg class="gauge" role="img" aria-label="${fhours(d.hours)}"><rect width="${d.hours / max * 100}%" height="100%"/></svg><span class="small muted">${d.members} miembro${d.members === 1 ? '' : 's'}, ${d.flights} vuelo${d.flights === 1 ? '' : 's'}</span></li>`)}</ul>`)}</div>`
     : html`<div class="panel">${empty('ranking', 'Nadie ha puntuado todavía', 'La clasificación se llena con los vuelos validados del periodo. ¡A volar!')}</div>`}</div>`);
   on(el, { per: async (x) => { st.period = x.v; await S.refresh(); } });
+}
+
+/* ---------- Canal de sanciones ---------- */
+const S_KINDS = ['Advertencia verbal', 'Advertencia escrita', 'Sanción', 'Suspensión temporal', 'Degradación', 'Expulsión'];
+const SEV_TONE = { Leve: '', Moderada: 'warn', Grave: 'bad', 'Muy grave': 'bad' };
+const STATE_TONE = { Vigente: 'bad', Cumplida: 'ok', Anulada: '' };
+const fday = (d) => new Date(`${d}T12:00:00`).toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' });
+const sanctionFields = (l, cases = []) => [
+  { name: 'personnel_id', label: 'Miembro', type: 'select', req: true, options: people(l, (p) => p.id !== S.me.personnel_id && (S.me.is_founder || p.rank_id < S.me.rank_id)), full: true },
+  { name: 'kind', label: 'Tipo', type: 'select', req: true, options: S_KINDS }, { name: 'severity', label: 'Gravedad', type: 'select', req: true, options: ['Leve', 'Moderada', 'Grave', 'Muy grave'] },
+  { name: 'starts_on', label: 'Desde', type: 'date', req: true }, { name: 'ends_on', label: 'Hasta', type: 'date', hint: 'Déjalo vacío si no tiene fecha de fin.' },
+  { name: 'reason', label: 'Motivo', type: 'textarea', rows: 3, req: true, full: true, hint: 'Lo leerá todo el Bureau. Los detalles reservados van en el expediente de Disciplina.' },
+  { name: 'measure', label: 'Medida aplicada', full: true, max: 500, placeholder: 'Ej.: sin vuelo durante 7 días' },
+  ...(cases.length ? [{ name: 'discipline_id', label: 'Expediente vinculado', type: 'select', blank: 'Ninguno', options: cases, full: true }] : [])];
+
+export async function sanctions(el) {
+  const rows = await api.get('/sanctions'), st = remember('sanciones', { state: 'Vigente', q: '' });
+  const shown = rows.filter((r) => (st.state === 'Todas' || r.state === st.state) && `${r.code} ${r.name} ${r.badge} ${r.reason} ${r.kind}`.toLowerCase().includes(st.q.toLowerCase()));
+  const count = (s) => rows.filter((r) => s === 'Todas' || r.state === s).length;
+  paint(el, html`<div class="stack channel">
+    <div class="bar-tools"><div class="tabs" role="tablist">${['Vigente', 'Cumplida', 'Anulada', 'Todas'].map((s) => html`<button role="tab" data-act="st" data-v="${s}" aria-selected="${s === st.state ? 'true' : 'false'}">${s === 'Todas' ? 'Todas' : `${s}s`} <span class="muted">${count(s)}</span></button>`)}</div>
+      <input class="in search" type="search" placeholder="Buscar por nombre, placa o motivo" aria-label="Buscar" value="${st.q}" data-q>
+      <div class="push">${can('sanctions', 'create') && html`<button class="btn main" data-act="new">${icon('sanction')}Publicar sanción</button>`}</div></div>
+    ${shown.length ? html`<div class="feed">${shown.map((r) => html`<article class="post sev-${r.severity === 'Muy grave' ? 'max' : r.severity.toLowerCase()} ${r.state.toLowerCase()}">
+      <header class="row between wrap"><a class="row" href="#/personal/${r.personnel_id}">${avatar(r)}<span><b class="strong">${r.name}</b> <span class="mono small muted">[${r.badge}]</span><br><span class="small muted">${rank(r.rank_id, r.rank_name)}${r.department ? `, ${r.department}` : ''}</span></span></a>
+        <span class="row wrap">${tag(r.state, STATE_TONE[r.state])}<span class="mono small muted">${r.code}</span></span></header>
+      <div class="post-kind row wrap">${tag(r.kind, SEV_TONE[r.severity] || 'info')}${tag(r.severity, SEV_TONE[r.severity])}<span class="small soft">${r.ends_on ? `Del ${fday(r.starts_on)} al ${fday(r.ends_on)}` : `Desde el ${fday(r.starts_on)}, sin fecha de fin`}</span></div>
+      <p class="pre">${r.reason}</p>${r.measure && html`<p class="post-measure"><b>Medida:</b> ${r.measure}</p>`}
+      ${r.annulled ? html`<div class="notice"><b>Anulada.</b> <span class="pre">${r.annul_note}</span></div>` : ''}
+      <footer class="row between wrap"><span class="small muted">Publicada por ${r.author || 'usuario eliminado'}, ${ago(r.created_at)}${r.discipline_code ? `. Expediente ${r.discipline_code}` : ''}</span>
+        ${r.manageable && html`<span class="row">${can('sanctions', 'delete') && html`<button class="btn s ghost" data-act="del" data-id="${r.id}">Eliminar</button>`}${!r.annulled && can('sanctions', 'edit') && html`<button class="btn s" data-act="annul" data-id="${r.id}">Anular</button><button class="btn s" data-act="edit" data-id="${r.id}">${icon('edit')}Editar</button>`}</span>`}</footer></article>`)}</div>`
+      : html`<div class="panel">${empty('sanction', rows.length ? 'Nada con este filtro' : 'El canal está vacío', rows.length ? 'Prueba con otra pestaña o búsqueda.' : 'Aquí aparecerán las sanciones comunicadas a todo el Bureau.')}</div>`}</div>`);
+  const q = el.querySelector('[data-q]'); let tm; q.oninput = () => { clearTimeout(tm); tm = setTimeout(async () => { st.q = q.value; await S.refresh(); el.querySelector('[data-q]')?.focus(); }, 300); };
+  const G = (x) => rows.find((r) => r.id === x.id);
+  const casesFor = async () => (can('discipline', 'view') ? (await api.get('/discipline')).filter((c) => c.manageable).map((c) => ({ value: c.id, label: `${c.code}, ${c.name} (${c.kind})` })) : []);
+  on(el, {
+    st: (x) => { st.state = x.v; S.refresh(); },
+    new: async (x) => { const [l, cases] = await Promise.all([lookups(), casesFor()]); sanctionForm(l, cases, { starts_on: new Date().toISOString().slice(0, 10), kind: 'Advertencia escrita', severity: 'Leve' }); },
+    edit: async (x) => { const r = G(x), [l, cases] = await Promise.all([lookups(), casesFor()]); openForm({ title: `Editar ${r.code}`, size: 'l', fields: sanctionFields(l, cases).map((f) => (f.name === 'personnel_id' ? { ...f, options: [{ value: r.personnel_id, label: `[${r.badge}] ${r.name}` }] } : f)), values: r, onSubmit: (d) => api.put(`/sanctions/${r.id}`, { ...d, version: r.version }), done: 'Sanción actualizada', ...R() }); },
+    annul: (x) => { const r = G(x); openForm({ title: `Anular ${r.code}`, size: 's', submit: 'Anular sanción', danger: true, fields: [{ name: 'note', label: 'Motivo de la anulación', type: 'textarea', req: true, full: true }], onSubmit: (d) => api.post(`/sanctions/${r.id}/annul`, { ...d, version: r.version }), done: 'Sanción anulada', ...R() }); },
+    del: (x) => { const r = G(x); ask({ title: 'Eliminar del canal', text: `${r.code} desaparecerá del canal. Quedará constancia en la auditoría. Si solo ha sido un error de fondo, es mejor anularla.`, label: 'Eliminar', onYes: () => api.del(`/sanctions/${r.id}`), done: 'Sanción eliminada', ...R() }); },
+  });
+}
+export const sanctionForm = (l, cases, values) => openForm({ title: 'Publicar en el canal de sanciones', size: 'l', submit: 'Publicar', fields: sanctionFields(l, cases), values, onSubmit: (d) => api.post('/sanctions', d), done: (r) => `${r.code} publicada en el canal`, ...R() });
+
+/* ---------- Buzón de sugerencias ---------- */
+const SUG_ST = ['Recibida', 'En estudio', 'Aceptada', 'Implementada', 'Descartada'];
+const SUG_TONE = { Recibida: '', 'En estudio': 'info', Aceptada: 'ok', Implementada: 'ok', Descartada: 'bad' };
+const sugFields = [{ name: 'title', label: 'Título', req: true, full: true, max: 120, placeholder: 'Tu propuesta, en una frase' }, { name: 'category', label: 'Tema', type: 'select', req: true, options: ['Web', 'Operativa', 'Formación', 'Flota', 'Convivencia', 'Otra'] },
+  { name: 'body', label: 'Explicación', type: 'textarea', rows: 5, req: true, full: true, hint: 'Qué propones y qué mejoraría.' },
+  { name: 'anonymous', label: 'Enviar como anónima', type: 'check', hint: 'Tu nombre no aparecerá en el buzón. El registro de auditoría, que solo consulta la jefatura, sí guarda quién la envió.' }];
+export async function suggestions(el) {
+  const rows = await api.get('/suggestions'), st = remember('sugerencias', { tab: 'Abiertas', sort: 'votes' });
+  const TABS = { Abiertas: (r) => ['Recibida', 'En estudio'].includes(r.status), Aceptadas: (r) => ['Aceptada', 'Implementada'].includes(r.status), Descartadas: (r) => r.status === 'Descartada', Mías: (r) => r.mine, Todas: () => true };
+  const shown = rows.filter(TABS[st.tab]).sort((a, b) => (st.sort === 'votes' ? b.votes - a.votes : 0) || b.created_at.localeCompare(a.created_at));
+  paint(el, html`<div class="stack">
+    <div class="bar-tools"><div class="tabs" role="tablist">${Object.keys(TABS).map((k) => html`<button role="tab" data-act="tab" data-v="${k}" aria-selected="${k === st.tab ? 'true' : 'false'}">${k} <span class="muted">${rows.filter(TABS[k]).length}</span></button>`)}</div>
+      <select class="in" data-sort aria-label="Ordenar"><option value="votes" ${st.sort === 'votes' ? 'selected' : ''}>Más apoyadas</option><option value="new" ${st.sort === 'new' ? 'selected' : ''}>Más recientes</option></select>
+      <div class="push">${can('suggestions', 'create') && html`<button class="btn main" data-act="new">${icon('suggestion')}Nueva sugerencia</button>`}</div></div>
+    ${shown.length ? html`<div class="feed">${shown.map((r) => html`<article class="post sug">
+      <button class="vote ${r.voted ? 'on' : ''}" data-act="vote" data-id="${r.id}" aria-pressed="${r.voted ? 'true' : 'false'}" aria-label="Apoyar">${icon('vote')}<b>${r.votes}</b></button>
+      <div class="grow stack-s"><div class="row between wrap"><span class="row wrap">${tag(r.status, SUG_TONE[r.status])}${tag(r.category, 'info')}<span class="mono small muted">${r.code}</span></span><span class="small muted">${r.anonymous ? (r.mine ? 'Tuya, anónima' : 'Anónima') : r.author || 'Usuario eliminado'}, ${ago(r.created_at)}</span></div>
+        <h3>${r.title}</h3><p class="pre soft">${r.body}</p>
+        ${r.response && html`<div class="answer"><b>Respuesta de ${r.responder || 'la dirección'}</b> <span class="small muted">${ago(r.responded_at)}</span><p class="pre">${r.response}</p></div>`}
+        <div class="row end">${(can('suggestions', 'delete') || (r.mine && r.status === 'Recibida')) && html`<button class="btn s ghost" data-act="del" data-id="${r.id}">${r.mine ? 'Retirar' : 'Eliminar'}</button>`}${r.mine && r.status === 'Recibida' && html`<button class="btn s" data-act="edit" data-id="${r.id}">${icon('edit')}Corregir</button>`}${can('suggestions', 'approve') && html`<button class="btn s main" data-act="respond" data-id="${r.id}">Responder</button>`}</div></div></article>`)}</div>`
+      : html`<div class="panel">${empty('suggestion', 'No hay sugerencias aquí', 'Cualquier idea para mejorar el Bureau es bienvenida.')}</div>`}</div>`);
+  el.querySelector('[data-sort]').onchange = (e) => { st.sort = e.target.value; S.refresh(); };
+  const G = (x) => rows.find((r) => r.id === x.id);
+  on(el, {
+    tab: (x) => { st.tab = x.v; S.refresh(); },
+    vote: async (x, b) => { const r = await api.post(`/suggestions/${x.id}/vote`); b.classList.toggle('on', r.voted); b.setAttribute('aria-pressed', String(r.voted)); b.querySelector('b').textContent = r.votes; const s = G(x); Object.assign(s, r); },
+    new: () => openForm({ title: 'Nueva sugerencia', submit: 'Enviar sugerencia', fields: sugFields, values: { category: 'Operativa' }, onSubmit: (d) => api.post('/suggestions', d), done: (r) => `Sugerencia ${r.code} enviada. ¡Gracias!`, ...R() }),
+    edit: (x) => { const r = G(x); openForm({ title: `Corregir ${r.code}`, fields: sugFields, values: { ...r, anonymous: !!r.anonymous }, onSubmit: (d) => api.put(`/suggestions/${r.id}`, { ...d, version: r.version }), done: 'Sugerencia corregida', ...R() }); },
+    respond: (x) => { const r = G(x); openForm({ title: `Responder a ${r.code}`, submit: 'Guardar respuesta', fields: [{ type: 'note', content: html`<p><b>${r.title}</b></p>` }, { name: 'status', label: 'Estado', type: 'select', req: true, options: SUG_ST }, { name: 'response', label: 'Respuesta', type: 'textarea', rows: 4, full: true, hint: 'Obligatoria al aceptarla, implementarla o descartarla. Se avisa a quien la envió.' }], values: { status: r.status === 'Recibida' ? 'En estudio' : r.status, response: r.response }, onSubmit: (d) => api.post(`/suggestions/${r.id}/respond`, { ...d, version: r.version }), done: 'Respuesta guardada', ...R() }); },
+    del: (x) => { const r = G(x); ask({ title: r.mine ? 'Retirar sugerencia' : 'Eliminar sugerencia', text: `«${r.title}» se eliminará del buzón.`, label: r.mine ? 'Retirar' : 'Eliminar', onYes: () => api.del(`/suggestions/${r.id}`), done: 'Sugerencia eliminada', ...R() }); },
+  });
 }

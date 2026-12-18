@@ -40,7 +40,7 @@ route('GET', '/fleet/:id', { perm: ['fleet', 'view'] }, async ({ db, params: { i
   if (!f) throw notFound('No se ha encontrado la aeronave.');
   f.maintenance = await db.rows('SELECT m.kind, m.detail, m.hours_at, m.performed_on, m.created_at, coalesce(p.name,u.username) AS actor FROM fleet_maintenance m LEFT JOIN users u ON u.id=m.actor_id LEFT JOIN personnel p ON p.id=u.personnel_id WHERE m.fleet_id=?1 ORDER BY m.created_at DESC LIMIT 50', [id]);
   f.flight_list = await db.rows('SELECT l.code, l.flight_date, l.duration_minutes, l.mission_type, l.status, p.name AS pilot FROM flight_logs l JOIN personnel p ON p.id=l.pilot_id WHERE l.fleet_id=?1 ORDER BY l.flight_date DESC, l.departure_time DESC LIMIT 30', [id]);
-  f.files = await db.rows(`SELECT id, filename, mime, size, created_at FROM files WHERE entity_type='fleet' AND entity_id=?1 AND deleted_at IS NULL ORDER BY created_at DESC`, [id]);
+  f.files = await db.rows(`SELECT id, filename, mime, size, created_at FROM files WHERE entity_type='fleet' AND entity_id=?1 AND deleted_at IS NULL AND id IS NOT ?2 ORDER BY created_at DESC`, [id, f.photo_file_id]);
   return f;
 });
 route('POST', '/fleet', { perm: ['fleet', 'create'] }, async (ctx) => {
@@ -143,6 +143,99 @@ route('DELETE', '/flights/:id', { perm: ['flights', 'delete'] }, async (ctx) => 
   const l = await lockRow(ctx.db, 'flight_logs', ctx.params.id);
   await ctx.db.query('DELETE FROM flight_logs WHERE id=?1', [l.id]);
   ctx.audit('VUELO_ELIMINADO', 'flights', l.id, `${l.code} eliminado`, { before: l });
+});
+
+/* ---------- Inicio de turno ---------- */
+// Un turno puede empezar «en vivo» (el reloj corre hasta que se finaliza) o registrarse con su hora de inicio y fin.
+// Al terminar se crea el vuelo, pendiente de validar como cualquier otro: así cuenta en la flota, las horas y la clasificación.
+const SHIFTS = `SELECT s.*, f.callsign, f.game_model, f.real_model, f.category, pi.name AS pilot, pi.badge AS pilot_badge, co.name AS copilot, co.badge AS copilot_badge, su.name AS supervisor,
+  l.code AS flight_code, l.status AS flight_status, l.duration_minutes
+  FROM shifts s JOIN fleet f ON f.id=s.fleet_id JOIN personnel pi ON pi.id=s.pilot_id LEFT JOIN personnel co ON co.id=s.copilot_id LEFT JOIN personnel su ON su.id=s.supervisor_id LEFT JOIN flight_logs l ON l.id=s.flight_id`;
+const shiftSchema = { fleet_id: t.uuid({ req: true }), pilot_id: t.uuid({ req: true }), copilot_id: t.uuid(), supervisor_id: t.uuid(), mission_type: t.oneOf(MISSIONS, { req: true }),
+  origin: t.text(80), remarks: t.text(2000), tz_offset: t.int(-840, 840, { def: 0 }) };
+const MIN = 60000, DAY = 1440 * MIN;
+/** Fecha y hora locales del usuario (getTimezoneOffset del navegador) a partir de un instante UTC. */
+const local = (iso, offset) => { const d = new Date(Date.parse(iso) - offset * MIN).toISOString(); return { date: d.slice(0, 10), time: d.slice(11, 16) }; };
+
+async function closeShift(ctx, s, endedAt, extra) {
+  const { db } = ctx;
+  const ms = Date.parse(endedAt) - Date.parse(s.started_at);
+  if (ms < MIN) throw bad('El turno debe durar al menos un minuto. Si se inició por error, cancélalo.');
+  if (ms >= DAY) throw bad('Un turno no puede durar 24 horas o más. Cancélalo y regístralo con sus horas reales.');
+  const a = local(s.started_at, s.tz_offset), b = local(endedAt, s.tz_offset);
+  if (a.time === b.time) throw bad('El turno debe durar al menos un minuto. Si se inició por error, cancélalo.');
+  const d = { fleet_id: s.fleet_id, pilot_id: s.pilot_id, copilot_id: s.copilot_id, supervisor_id: s.supervisor_id, operation_id: null, flight_date: a.date, departure_time: a.time, arrival_time: b.time,
+    origin: s.origin, destination: extra.destination, mission_type: s.mission_type, remarks: [extra.remarks, `Turno ${s.code} (${s.mode.toLowerCase()}).`].filter(Boolean).join('\n') };
+  const f = await checkFlight(ctx, d, s.mode === 'En vivo' ? s.id : null);   // en vivo la aeronave ya está en el aire: no se bloquea si entretanto pasa a mantenimiento
+  const l = await db.one(`INSERT INTO flight_logs (${LCOLS}, created_by, code) VALUES (${LCOLS.map((_, i) => `?${i + 1}`)}, ?${LCOLS.length + 1}, ?${LCOLS.length + 2}) RETURNING id, code, duration_minutes`, [...LCOLS.map((c) => d[c]), ctx.user.id, await db.code('flight', 'V-', 5)]);
+  await db.query(`UPDATE shifts SET status='Finalizado', ended_at=?2, destination=?3, remarks=?4, flight_id=?5 WHERE id=?1`, [s.id, endedAt, extra.destination, extra.remarks, l.id]);
+  ctx.notifyPersonnel(s.supervisor_id, 'Vuelo pendiente de validar', `${l.code} de ${f.callsign} (turno ${s.code})`, '#/vuelos');
+  return l;
+}
+async function releaseAircraft(db, fleetId) {
+  await db.query(`UPDATE fleet SET status='Operativa' WHERE id=?1 AND status='En vuelo' AND NOT EXISTS (SELECT 1 FROM shifts WHERE fleet_id=?1 AND status='En curso')`, [fleetId]);
+}
+const mayClose = (user, s) => can(user, 'flights', 'edit') || s.created_by === user.id || [s.pilot_id, s.copilot_id].includes(user.personnel_id);
+
+route('GET', '/shifts', { perm: ['flights', 'view'] }, async ({ db }) => ({
+  live: await db.rows(`${SHIFTS} WHERE s.status='En curso' ORDER BY s.started_at`),
+  recent: await db.rows(`${SHIFTS} WHERE s.status<>'En curso' ORDER BY coalesce(s.ended_at, s.updated_at) DESC LIMIT 60`),
+  now: new Date().toISOString(),
+}));
+route('POST', '/shifts', { perm: ['flights', 'create'] }, async (ctx) => {
+  const { db, user } = ctx;
+  const d = parse(ctx.body, { ...shiftSchema, mode: t.oneOf(['En vivo', 'Con horas'], { req: true }), started_at: t.datetime(), ended_at: t.datetime(), destination: t.text(80) });
+  if (d.copilot_id === d.pilot_id) throw bad('Revisa los campos marcados.', { copilot_id: 'Debe ser una persona distinta del piloto.' });
+  if (!can(user, 'flights', 'edit') && ![d.pilot_id, d.copilot_id].includes(user.personnel_id)) throw forbidden('Solo puedes iniciar turnos en los que vas como piloto o copiloto.');
+  const crew = [d.pilot_id, d.copilot_id].filter(Boolean);
+  const people = await db.rows(`SELECT id, name, status FROM personnel WHERE id IN (SELECT value FROM json_each(?1))`, [crew]);
+  if (people.length !== crew.length) throw notFound('Uno de los tripulantes ya no existe.');
+  const off = people.find((p) => p.status !== 'Activo');
+  if (off) throw conflict(`${off.name} no está en servicio activo (${off.status.toLowerCase()}).`);
+  const now = new Date();
+  if (d.mode === 'Con horas') {
+    if (!d.started_at || !d.ended_at) throw bad('Revisa los campos marcados.', { [d.started_at ? 'ended_at' : 'started_at']: 'Indica la hora.' });
+    if (Date.parse(d.ended_at) > now.getTime() + 2 * MIN) throw bad('Revisa los campos marcados.', { ended_at: 'La hora de finalización no puede ser futura.' });
+    if (Date.parse(d.ended_at) <= Date.parse(d.started_at)) throw bad('Revisa los campos marcados.', { ended_at: 'Debe ser posterior a la hora de inicio.' });
+  }
+  const f = await db.one('SELECT id, callsign, status FROM fleet WHERE id=?1', [d.fleet_id]);
+  if (!f) throw notFound('La aeronave ya no existe.');
+  if (d.mode === 'En vivo') {
+    if (f.status !== 'Operativa') throw conflict(`${f.callsign} está «${f.status}»: no puede iniciar un turno ahora.`);
+    const busy = await db.one(`SELECT s.code, s.fleet_id=?1 AS same, p.name FROM shifts s LEFT JOIN personnel p ON p.id IN (s.pilot_id, s.copilot_id) AND p.id IN (SELECT value FROM json_each(?2))
+      WHERE s.status='En curso' AND (s.fleet_id=?1 OR s.pilot_id IN (SELECT value FROM json_each(?2)) OR s.copilot_id IN (SELECT value FROM json_each(?2))) LIMIT 1`, [d.fleet_id, crew]);
+    if (busy) throw conflict(busy.same ? `${f.callsign} ya está en servicio (turno ${busy.code}).` : `${busy.name} ya está en un turno en curso (${busy.code}).`);
+  }
+  const s = await db.one(`INSERT INTO shifts (code, mode, fleet_id, pilot_id, copilot_id, supervisor_id, mission_type, origin, remarks, started_at, tz_offset, created_by)
+    VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12) RETURNING *`,
+    [await db.code('shift', 'TUR-', 5), d.mode, d.fleet_id, d.pilot_id, d.copilot_id, d.supervisor_id, d.mission_type, d.origin, d.remarks, d.mode === 'En vivo' ? now.toISOString() : new Date(d.started_at).toISOString(), d.tz_offset, user.id]);
+  if (d.mode === 'En vivo') {
+    await db.query(`UPDATE fleet SET status='En vuelo' WHERE id=?1`, [d.fleet_id]);
+    ctx.audit('TURNO_INICIADO', 'flights', s.id, `${s.code}: ${f.callsign} en servicio`);
+    return { id: s.id, code: s.code };
+  }
+  const l = await closeShift(ctx, s, new Date(d.ended_at).toISOString(), { destination: d.destination, remarks: d.remarks });
+  ctx.audit('TURNO_REGISTRADO', 'flights', s.id, `${s.code}: ${f.callsign}, ${l.duration_minutes} min (vuelo ${l.code})`);
+  return { id: s.id, code: s.code, flight_code: l.code };
+});
+route('POST', '/shifts/:id/finish', { perm: ['flights', 'view'] }, async (ctx) => {
+  const d = parse(ctx.body, { destination: t.text(80), remarks: t.text(2000), version: common.version() });
+  const s = await lockRow(ctx.db, 'shifts', ctx.params.id, d.version);
+  if (s.status !== 'En curso') throw conflict('Este turno ya no está en curso.');
+  if (!mayClose(ctx.user, s)) throw forbidden('Solo la tripulación del turno o la supervisión pueden finalizarlo.');
+  const l = await closeShift(ctx, s, new Date().toISOString(), { destination: d.destination, remarks: d.remarks || s.remarks });
+  await releaseAircraft(ctx.db, s.fleet_id);
+  ctx.audit('TURNO_FINALIZADO', 'flights', s.id, `${s.code} finalizado: ${l.duration_minutes} min (vuelo ${l.code})`);
+  return { flight_code: l.code, duration_minutes: l.duration_minutes };
+});
+route('POST', '/shifts/:id/cancel', { perm: ['flights', 'view'] }, async (ctx) => {
+  const d = parse(ctx.body, { reason: t.text(300), version: common.version() });
+  const s = await lockRow(ctx.db, 'shifts', ctx.params.id, d.version);
+  if (s.status !== 'En curso') throw conflict('Este turno ya no está en curso.');
+  if (!mayClose(ctx.user, s)) throw forbidden('Solo la tripulación del turno o la supervisión pueden cancelarlo.');
+  await ctx.db.query(`UPDATE shifts SET status='Cancelado', ended_at=?2, remarks=trim(remarks || char(10) || ?3) WHERE id=?1`, [s.id, new Date().toISOString(), d.reason ? `Cancelado: ${d.reason}` : 'Cancelado.']);
+  await releaseAircraft(ctx.db, s.fleet_id);
+  ctx.audit('TURNO_CANCELADO', 'flights', s.id, `${s.code} cancelado`, { reason: d.reason });
 });
 
 /* ---------- Operaciones ---------- */

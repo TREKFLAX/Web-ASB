@@ -23,7 +23,7 @@ const rankName = async (db, id) => (await db.one('SELECT name FROM ranks WHERE i
 route('GET', '/lookups', {}, async ({ db }) => ({
   ranks: await db.rows('SELECT id, name, short FROM ranks ORDER BY id DESC'),
   personnel: await db.rows(`SELECT id, badge, name, callsign, rank_id, status FROM personnel WHERE status<>'Baja' ORDER BY rank_id DESC, badge`),
-  fleet: await db.rows('SELECT id, callsign, game_model, real_model, status FROM fleet ORDER BY callsign'),
+  fleet: await db.rows('SELECT id, callsign, game_model, real_model, category, status, photo_file_id FROM fleet ORDER BY length(callsign), callsign'),
   certifications: await db.rows('SELECT id, code, name, validity_days, requires_armament, min_rank_id FROM certifications WHERE active ORDER BY code'),
   courses: await db.rows('SELECT id, code, name, pass_score FROM academy_courses WHERE active ORDER BY code'),
   specializations: await db.rows('SELECT id, code, name FROM specializations ORDER BY name'),

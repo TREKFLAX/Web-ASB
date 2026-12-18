@@ -4,6 +4,8 @@ import { api } from './api.js';
 class Raw { constructor(s) { this.s = s; } toString() { return this.s; } }
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const out = (v) => v === null || v === undefined || v === false || v === true ? '' : v instanceof Raw ? v.s : Array.isArray(v) ? v.map(out).join('') : String(v).replace(/[&<>"']/g, (c) => ESC[c]);
+/** Marcado fijo del propio código (nunca datos del usuario). */
+export const trusted = (s) => new Raw(s);
 export const html = (s, ...v) => new Raw(s.reduce((a, x, i) => a + x + (i < v.length ? out(v[i]) : ''), ''));
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -22,6 +24,9 @@ const P = {
   logbook: '<path d="M9 3h6v3H9zM7 4.500H5v17h14v-17h-2"/><path d="M8.500 11h7M8.500 15h7M8.500 19h4"/>', gallery: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 17-5-5-9 8"/>',
   ranking: '<path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4ZM7 6H4v1a3 3 0 0 0 3 3M17 6h3v1a3 3 0 0 1-3 3"/>', heart: '<path d="M12 20s-7.500-4.600-9.300-9.200C1.500 7.500 3.800 4 7.200 4c2 0 3.400 1 4.800 2.700C13.400 5 14.800 4 16.800 4c3.400 0 5.700 3.500 4.500 6.800C19.500 15.400 12 20 12 20Z"/>',
   comment: '<path d="M4 5h16v11H9l-5 4V5Z"/>',
+  shift: '<circle cx="12" cy="12" r="9"/><path d="m10 8.500 5 3.500-5 3.500z"/>', stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>', clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  sanction: '<path d="m14 4 6 6M11.500 6.500l6 6M9 9l6 6M12.500 7.500 7 13M3 21l7.500-7.500"/><path d="M4 20h9"/>', suggestion: '<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.500 10.900c.6.5 1 1.200 1 2.100h5c0-.9.4-1.600 1-2.100A6 6 0 0 0 12 3Z"/>',
+  vote: '<path d="m6 15 6-6 6 6"/>',
   menu: '<path d="M3 6h18M3 12h18M3 18h18"/>', close: '<path d="m5 5 14 14M19 5 5 19"/>', plus: '<path d="M12 4v16M4 12h16"/>', edit: '<path d="m4 20 1-5L16 4l4 4L9 19l-5 1Z"/>', trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14"/>',
   download: '<path d="M12 3v12M7 10l5 5 5-5M4 21h16"/>', upload: '<path d="M12 16V4M7 9l5-5 5 5M4 21h16"/>', print: '<path d="M7 8V3h10v5M7 17H4V8h16v9h-3M7 14h10v7H7z"/>', sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/>', moon: '<path d="M20 14A8.500 8.500 0 0 1 10 4a8.500 8.500 0 1 0 10 10Z"/>',
   exit: '<path d="M10 4H4v16h6M9 12h12M17 8l4 4-4 4"/>', check: '<path d="m4 12 6 6L20 6"/>', up: '<path d="M12 20V5M6 11l6-6 6 6"/>', left: '<path d="m15 5-7 7 7 7"/>', right: '<path d="m9 5 7 7-7 7"/>', wrench: '<path d="M15 3a6 6 0 0 0-5 8l-7 7 3 3 7-7a6 6 0 0 0 8-6l-4 3-3-3 3-4-2-1Z"/>',

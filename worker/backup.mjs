@@ -3,18 +3,22 @@ import { gzipSync, gunzipSync } from 'node:zlib';
 import { sha256 } from './security.mjs';
 import { bad } from './http.mjs';
 
-export const FORMAT = 'ASB-BACKUP', SCHEMA = 'cf-0004';
+export const FORMAT = 'ASB-BACKUP', SCHEMA = 'cf-0005';
 // Orden de inserción que respeta las claves foráneas. No se incluyen sesiones, límites de intentos ni la auditoría (que nunca se sobrescribe).
 export const TABLES = ['ranks', 'rank_permissions', 'specializations', 'personnel', 'personnel_specializations', 'users', 'files', 'profiles', 'membership_applications', 'personnel_events',
   'fleet', 'fleet_crew', 'fleet_maintenance', 'operations', 'operation_personnel', 'operation_aircraft', 'flight_logs', 'certifications', 'personnel_certifications', 'academy_courses', 'academy_records',
   'academy_evaluations', 'discipline_records', 'documents', 'armament_authorizations', 'announcements', 'announcement_reads', 'calendar_events', 'notifications', 'notification_reads', 'system_settings',
-  'unit_reports', 'unit_report_personnel', 'gallery_posts', 'gallery_comments', 'gallery_likes'];
-const ADDED_IN_4 = ['unit_reports', 'unit_report_personnel', 'gallery_posts', 'gallery_comments', 'gallery_likes'];
+  'unit_reports', 'unit_report_personnel', 'gallery_posts', 'gallery_comments', 'gallery_likes', 'shifts', 'sanction_posts', 'suggestions', 'suggestion_votes'];
+const ADDED_IN_4 = ['unit_reports', 'unit_report_personnel', 'gallery_posts', 'gallery_comments', 'gallery_likes'], ADDED_IN_5 = ['shifts', 'sanction_posts', 'suggestions', 'suggestion_votes'];
+// Tablas que una copia de una versión anterior no trae: se restauran vacías.
+const MISSING = { 'cf-0003': [...ADDED_IN_4, ...ADDED_IN_5], 'cf-0004': ADDED_IN_5 };
 // Valores por defecto que una copia anterior a la versión 4 no trae.
 const DEFAULTS_4 = [
   `INSERT OR IGNORE INTO rank_permissions (rank_id, module, can_view, can_create, can_edit, can_delete, can_approve) VALUES (7,'logbook',1,1,1,1,1),(6,'logbook',1,1,1,1,1),(5,'logbook',1,1,1,0,1),(4,'logbook',1,1,0,0,0),(3,'logbook',1,1,0,0,0),(2,'logbook',1,1,0,0,0),(1,'logbook',1,1,0,0,0),
     (7,'gallery',1,1,1,1,1),(6,'gallery',1,1,1,1,1),(5,'gallery',1,1,1,1,0),(4,'gallery',1,1,0,1,0),(3,'gallery',1,1,0,0,0),(2,'gallery',1,1,0,0,0),(1,'gallery',1,1,0,0,0)`,
   `INSERT OR IGNORE INTO system_settings (key, value) VALUES ('departments', '{"text":"Parks\\nFish\\nHPS"}')`,
+  `INSERT OR IGNORE INTO rank_permissions (rank_id, module, can_view, can_create, can_edit, can_delete, can_approve) VALUES (7,'sanctions',1,1,1,1,1),(6,'sanctions',1,1,1,1,1),(5,'sanctions',1,1,1,0,0),(4,'sanctions',1,0,0,0,0),(3,'sanctions',1,0,0,0,0),(2,'sanctions',1,0,0,0,0),(1,'sanctions',1,0,0,0,0),
+    (7,'suggestions',1,1,1,1,1),(6,'suggestions',1,1,1,1,1),(5,'suggestions',1,1,0,0,0),(4,'suggestions',1,1,0,0,0),(3,'suggestions',1,1,0,0,0),(2,'suggestions',1,1,0,0,0),(1,'suggestions',1,1,0,0,0)`,
 ];
 
 const GENERATED = { flight_logs: ['duration_minutes'] };
@@ -38,10 +42,11 @@ export function readBackup(buffer, expectedSha) {
   let b;
   try { b = JSON.parse((buf[0] === 0x1f && buf[1] === 0x8b ? gunzipSync(buf, { maxOutputLength: 64 * 1024 * 1024 }) : buf).toString('utf8')); } catch { throw bad('El archivo no es una copia de seguridad del ASB.'); }
   if (b?.format !== FORMAT || typeof b.data !== 'object' || !b.data) throw bad('El archivo no es una copia de seguridad del ASB.');
-  if (b.schema === 'cf-0003') for (const n of ADDED_IN_4) b.data[n] ??= [];   // las copias anteriores siguen sirviendo
-  else if (b.schema !== SCHEMA) throw bad(`La copia es de la versión de esquema ${b.schema} y el sistema usa la ${SCHEMA}.`);
+  const missing = MISSING[b.schema] ?? [];
+  for (const n of missing) b.data[n] ??= [];   // las copias anteriores siguen sirviendo
+  if (b.schema !== SCHEMA && !MISSING[b.schema]) throw bad(`La copia es de la versión de esquema ${b.schema} y el sistema usa la ${SCHEMA}.`);
   if (TABLES.some((n) => !Array.isArray(b.data[n]))) throw bad('La copia está incompleta: faltan tablas.');
-  const original = Object.fromEntries(Object.entries(b.data).filter(([n]) => b.schema !== 'cf-0003' || !ADDED_IN_4.includes(n)));
+  const original = Object.fromEntries(Object.entries(b.data).filter(([n]) => !missing.includes(n)));
   if (sha256(JSON.stringify(original)) !== b.checksum) throw bad('La copia está dañada o ha sido modificada: la suma de comprobación no coincide.');
   const f = b.data.users.filter((u) => u.is_founder);
   if (f.length !== 1 || b.data.personnel.find((p) => p.id === f[0].personnel_id)?.rank_id !== 7 || b.data.ranks.length !== 7) throw bad('La copia no contiene una cuenta fundadora válida.');

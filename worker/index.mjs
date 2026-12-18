@@ -8,10 +8,11 @@ import esquema from '../migrations/0001_esquema.sql';
 import integridad from '../migrations/0002_integridad.sql';
 import datos from '../migrations/0003_datos_iniciales.sql';
 import novedades from '../migrations/0004_novedades_galeria.sql';
+import turnos from '../migrations/0005_turnos_sanciones_sugerencias.sql';
 
 export { AsbFiles } from './files-object.mjs';
 // Los cambios de esquema se añaden al final, en un archivo nuevo. No edites los ya publicados.
-const MIGRATIONS = [['0001_esquema', esquema], ['0002_integridad', integridad], ['0003_datos_iniciales', datos], ['0004_novedades_galeria', novedades]];
+const MIGRATIONS = [['0001_esquema', esquema], ['0002_integridad', integridad], ['0003_datos_iniciales', datos], ['0004_novedades_galeria', novedades], ['0005_turnos_sanciones_sugerencias', turnos]];
 
 export class AsbDatabase extends DurableObject {
   constructor(ctx, env) {

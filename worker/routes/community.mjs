@@ -3,7 +3,10 @@ import { randomUUID } from 'node:crypto';
 import { route } from '../router.mjs';
 import { HttpError, bad, conflict, forbidden, notFound, stale } from '../http.mjs';
 import { t, common, parse } from '../validate.mjs';
-import { can, must } from '../permissions.mjs';
+import { can, must, canManage, mustManage } from '../permissions.mjs';
+import { getTarget } from './personnel.mjs';
+import { seesCase } from './training.mjs';
+import { lockRow } from './air.mjs';
 import { sha256 } from '../security.mjs';
 import { departments, hit } from '../session.mjs';
 import { store } from '../blobs.mjs';
@@ -171,4 +174,109 @@ route('GET', '/ranking', { perm: ['flights', 'view'] }, async ({ db, query }) =>
   for (const p of pilots) { const k = p.department || 'Sin departamento', x = deps.get(k) ?? { name: k, hours: 0, flights: 0, members: 0 }; x.hours += p.hours; x.flights += p.flights; x.members++; deps.set(k, x); }
   const pending = (await db.one(`SELECT count(*) AS n FROM flight_logs WHERE status='Pendiente' AND flight_date BETWEEN ?1 AND ?2`, [from, to])).n;
   return { period, from, to, pilots, departments: [...deps.values()].map((d) => ({ ...d, hours: Math.round(d.hours * 100) / 100 })).sort((a, b) => b.hours - a.hours), pending };
+});
+
+/* ---------- Canal de sanciones ---------- */
+// Comunicado visible para todo el Bureau. Si va vinculado a un expediente, los hechos del expediente siguen siendo reservados.
+const SANCTION_KINDS = ['Advertencia verbal', 'Advertencia escrita', 'Sanción', 'Suspensión temporal', 'Degradación', 'Expulsión'];
+const SANCTIONS = `SELECT s.*, p.name, p.badge, p.callsign, p.rank_id, r.name AS rank_name, p.department, d.code AS discipline_code, ${who} AS author,
+  CASE WHEN s.annulled THEN 'Anulada' WHEN s.ends_on IS NOT NULL AND s.ends_on < date('now') THEN 'Cumplida' ELSE 'Vigente' END AS state
+  FROM sanction_posts s JOIN personnel p ON p.id=s.personnel_id JOIN ranks r ON r.id=p.rank_id LEFT JOIN discipline_records d ON d.id=s.discipline_id
+  LEFT JOIN users au ON au.id=s.author_id LEFT JOIN personnel ap ON ap.id=au.personnel_id`;
+const sanctionSchema = { personnel_id: t.uuid({ req: true }), discipline_id: t.uuid(), kind: t.oneOf(SANCTION_KINDS, { req: true }), severity: t.oneOf(['Leve', 'Moderada', 'Grave', 'Muy grave'], { req: true }),
+  reason: t.text(1500, { req: true, min: 10 }), measure: t.text(500), starts_on: t.date({ req: true }), ends_on: t.date() };
+async function checkSanction(ctx, d) {
+  const { db, user } = ctx;
+  const p = await getTarget(db, d.personnel_id);
+  mustManage(user, p);
+  if (d.ends_on && d.ends_on < d.starts_on) throw bad('Revisa los campos marcados.', { ends_on: 'No puede ser anterior al inicio.' });
+  if (d.discipline_id) {
+    const r = await db.one('SELECT d.personnel_id, p.rank_id FROM discipline_records d JOIN personnel p ON p.id=d.personnel_id WHERE d.id=?1', [d.discipline_id]);
+    if (!r || !can(user, 'discipline', 'view') || !seesCase(user, r)) throw bad('Revisa los campos marcados.', { discipline_id: 'Expediente no encontrado.' });
+    if (r.personnel_id !== d.personnel_id) throw bad('Revisa los campos marcados.', { discipline_id: 'El expediente es de otro miembro.' });
+  }
+  return p;
+}
+route('GET', '/sanctions', { perm: ['sanctions', 'view'] }, async ({ db, user }) => (await db.rows(`${SANCTIONS} ORDER BY s.starts_on DESC, s.created_at DESC LIMIT 500`))
+  .map((s) => ({ ...s, discipline_code: can(user, 'discipline', 'view') ? s.discipline_code : null, manageable: canManage(user, { id: s.personnel_id, rank_id: s.rank_id }) })));
+route('POST', '/sanctions', { perm: ['sanctions', 'create'] }, async (ctx) => {
+  const d = parse(ctx.body, sanctionSchema);
+  const p = await checkSanction(ctx, d);
+  const s = await ctx.db.one(`INSERT INTO sanction_posts (code, personnel_id, discipline_id, kind, severity, reason, measure, starts_on, ends_on, author_id) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10) RETURNING id, code`,
+    [await ctx.db.code('sanction', 'SAN-', 4), p.id, d.discipline_id, d.kind, d.severity, d.reason, d.measure, d.starts_on, d.ends_on, ctx.user.id]);
+  ctx.audit('SANCION_PUBLICADA', 'sanctions', s.id, `${s.code}: ${d.kind} a ${p.name}`);
+  ctx.notifyPersonnel(p.id, `Se ha publicado una ${d.kind.toLowerCase()} en el canal de sanciones`, d.measure || d.reason, '#/sanciones');
+  return s;
+});
+route('PUT', '/sanctions/:id', { perm: ['sanctions', 'edit'] }, async (ctx) => {
+  const d = parse(ctx.body, { ...sanctionSchema, version: common.version() });
+  const s = await lockRow(ctx.db, 'sanction_posts', ctx.params.id, d.version);
+  if (s.annulled) throw conflict('La sanción está anulada y no admite cambios.');
+  if (d.personnel_id !== s.personnel_id) throw bad('Revisa los campos marcados.', { personnel_id: 'No se puede cambiar el miembro de una sanción publicada.' });
+  await checkSanction(ctx, d);
+  await ctx.db.query('UPDATE sanction_posts SET discipline_id=?2, kind=?3, severity=?4, reason=?5, measure=?6, starts_on=?7, ends_on=?8 WHERE id=?1', [s.id, d.discipline_id, d.kind, d.severity, d.reason, d.measure, d.starts_on, d.ends_on]);
+  ctx.audit('SANCION_EDITADA', 'sanctions', s.id, `${s.code} actualizada`);
+});
+route('POST', '/sanctions/:id/annul', { perm: ['sanctions', 'edit'] }, async (ctx) => {
+  const d = parse(ctx.body, { note: t.text(500, { req: true, min: 5 }), version: common.version() });
+  const s = await lockRow(ctx.db, 'sanction_posts', ctx.params.id, d.version);
+  mustManage(ctx.user, await getTarget(ctx.db, s.personnel_id));
+  if (s.annulled) throw conflict('La sanción ya está anulada.');
+  await ctx.db.query('UPDATE sanction_posts SET annulled=1, annul_note=?2 WHERE id=?1', [s.id, d.note]);
+  ctx.audit('SANCION_ANULADA', 'sanctions', s.id, `${s.code} anulada`, { note: d.note });
+  ctx.notifyPersonnel(s.personnel_id, `La sanción ${s.code} ha sido anulada`, d.note, '#/sanciones');
+});
+route('DELETE', '/sanctions/:id', { perm: ['sanctions', 'delete'] }, async (ctx) => {
+  const s = await lockRow(ctx.db, 'sanction_posts', ctx.params.id);
+  mustManage(ctx.user, await getTarget(ctx.db, s.personnel_id));
+  await ctx.db.query('DELETE FROM sanction_posts WHERE id=?1', [s.id]);
+  ctx.audit('SANCION_ELIMINADA', 'sanctions', s.id, `${s.code} eliminada del canal`, { before: s });
+});
+
+/* ---------- Buzón de sugerencias ---------- */
+const SUG_STATUS = ['Recibida', 'En estudio', 'Aceptada', 'Implementada', 'Descartada'];
+const SUGGESTIONS = `SELECT s.id, s.code, s.category, s.title, s.body, s.anonymous, s.status, s.response, s.responded_at, s.version, s.created_at, s.author_id,
+  CASE WHEN s.anonymous THEN NULL ELSE ${who} END AS author, (SELECT ${who.replace(/a([pu])\./g, 'r$1.')} FROM users ru LEFT JOIN personnel rp ON rp.id=ru.personnel_id WHERE ru.id=s.responded_by) AS responder,
+  (SELECT count(*) FROM suggestion_votes v WHERE v.suggestion_id=s.id) AS votes, EXISTS (SELECT 1 FROM suggestion_votes v WHERE v.suggestion_id=s.id AND v.user_id=?1) AS voted
+  FROM suggestions s LEFT JOIN users au ON au.id=s.author_id LEFT JOIN personnel ap ON ap.id=au.personnel_id`;
+// El autor de una sugerencia anónima no sale nunca del servidor; solo se indica si es la del propio usuario.
+const hideAuthor = (user) => ({ author_id, ...s }) => ({ ...s, mine: author_id === user.id });
+const sugSchema = { category: t.oneOf(['Web', 'Operativa', 'Formación', 'Flota', 'Convivencia', 'Otra'], { req: true }), title: t.text(120, { req: true, min: 5 }), body: t.text(3000, { req: true, min: 10 }), anonymous: t.bool() };
+route('GET', '/suggestions', { perm: ['suggestions', 'view'] }, async ({ db, user }) => (await db.rows(`${SUGGESTIONS} ORDER BY s.created_at DESC LIMIT 500`, [user.id])).map(hideAuthor(user)));
+route('POST', '/suggestions', { perm: ['suggestions', 'create'] }, async (ctx) => {
+  const { db, user } = ctx;
+  const d = parse(ctx.body, sugSchema);
+  if (await hit(db, `sug:${user.id}`, 10, 60)) throw new HttpError(429, 'Has enviado muchas sugerencias seguidas. Espera un poco.');
+  const s = await db.one('INSERT INTO suggestions (code, category, title, body, anonymous, author_id) VALUES (?1,?2,?3,?4,?5,?6) RETURNING id, code', [await db.code('suggestion', 'SUG-', 4), d.category, d.title, d.body, d.anonymous ? 1 : 0, user.id]);
+  ctx.audit('SUGERENCIA_ENVIADA', 'suggestions', s.id, `${s.code}: ${d.title}${d.anonymous ? ' (anónima)' : ''}`);
+  ctx.notifyRole('suggestions', 'approve', 'Nueva sugerencia en el buzón', d.title, '#/sugerencias');
+  return s;
+});
+route('PUT', '/suggestions/:id', { perm: ['suggestions', 'create'] }, async (ctx) => {
+  const d = parse(ctx.body, { ...sugSchema, version: common.version() });
+  const s = await lockRow(ctx.db, 'suggestions', ctx.params.id, d.version);
+  if (s.author_id !== ctx.user.id) throw forbidden('Solo puedes corregir tus propias sugerencias.');
+  if (s.status !== 'Recibida') throw conflict('La dirección ya la está estudiando: no se puede modificar.');
+  await ctx.db.query('UPDATE suggestions SET category=?2, title=?3, body=?4, anonymous=?5 WHERE id=?1', [s.id, d.category, d.title, d.body, d.anonymous ? 1 : 0]);
+  ctx.audit('SUGERENCIA_EDITADA', 'suggestions', s.id, `${s.code} corregida por su autor`);
+});
+route('POST', '/suggestions/:id/vote', { perm: ['suggestions', 'view'] }, async ({ db, user, params: { id } }) => {
+  if (!await db.one('SELECT 1 FROM suggestions WHERE id=?1', [id])) throw notFound();
+  const off = await db.one('DELETE FROM suggestion_votes WHERE suggestion_id=?1 AND user_id=?2 RETURNING 1', [id, user.id]);
+  if (!off) await db.query('INSERT INTO suggestion_votes VALUES (?1,?2)', [id, user.id]);
+  return { voted: !off, votes: (await db.one('SELECT count(*) AS n FROM suggestion_votes WHERE suggestion_id=?1', [id])).n };
+});
+route('POST', '/suggestions/:id/respond', { perm: ['suggestions', 'approve'] }, async (ctx) => {
+  const d = parse(ctx.body, { status: t.oneOf(SUG_STATUS, { req: true }), response: t.text(3000), version: common.version() });
+  const s = await lockRow(ctx.db, 'suggestions', ctx.params.id, d.version);
+  if (['Aceptada', 'Implementada', 'Descartada'].includes(d.status) && d.response.length < 5) throw bad('Revisa los campos marcados.', { response: 'Explica la decisión a quien la propuso.' });
+  await ctx.db.query('UPDATE suggestions SET status=?2, response=?3, responded_by=?4, responded_at=now() WHERE id=?1', [s.id, d.status, d.response, ctx.user.id]);
+  ctx.audit('SUGERENCIA_RESPONDIDA', 'suggestions', s.id, `${s.code}: ${s.status} → ${d.status}`);
+  if (s.author_id) ctx.notify(s.author_id, `Tu sugerencia ${s.code} está «${d.status}»`, d.response, '#/sugerencias');
+});
+route('DELETE', '/suggestions/:id', { perm: ['suggestions', 'view'] }, async (ctx) => {
+  const s = await lockRow(ctx.db, 'suggestions', ctx.params.id);
+  if (!can(ctx.user, 'suggestions', 'delete') && !(s.author_id === ctx.user.id && s.status === 'Recibida')) throw forbidden('Solo puedes retirar tus sugerencias mientras no se hayan estudiado.');
+  await ctx.db.query('DELETE FROM suggestions WHERE id=?1', [s.id]);
+  ctx.audit('SUGERENCIA_ELIMINADA', 'suggestions', s.id, `${s.code} eliminada`);
 });

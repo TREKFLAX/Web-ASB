@@ -98,7 +98,8 @@ route('POST', '/files/:type/:entity', { raw: true, tx: false }, async (ctx) => {
   const spec = TYPES[name.split('.').pop()?.toLowerCase()];
   if (!spec) throw bad(`Tipo de archivo no admitido. Admitidos: ${Object.keys(TYPES).join(', ')}.`);
   if (!spec[1](data)) throw bad('El contenido del archivo no corresponde a su extensión.');
-  if (type === 'profile' && !spec[0].startsWith('image/')) throw bad('La fotografía debe ser una imagen.');
+  const cover = type === 'fleet' && req.headers.get('x-cover') === '1';   // foto de portada de la aeronave
+  if ((type === 'profile' || cover) && !spec[0].startsWith('image/')) throw bad('La fotografía debe ser una imagen.');
   const blobs = store(ctx.context, 'files'), key = `${type}/${entity}/${randomUUID()}`, hash = sha256(data);
   await blobs.set(key, ctx.raw);
   try {
@@ -107,6 +108,11 @@ route('POST', '/files/:type/:entity', { raw: true, tx: false }, async (ctx) => {
       if (type === 'profile') {
         await db.query(`UPDATE files SET deleted_at=now() WHERE entity_type='profile' AND entity_id=?1 AND id<>?2 AND deleted_at IS NULL`, [user.id, f.id]);
         await db.query('UPDATE profiles SET avatar_file_id=?2 WHERE user_id=?1', [user.id, f.id]);
+      }
+      if (cover) {
+        const old = await db.one('SELECT photo_file_id FROM fleet WHERE id=?1', [entity]);
+        if (old?.photo_file_id) await db.query('UPDATE files SET deleted_at=now() WHERE id=?1', [old.photo_file_id]);
+        await db.query('UPDATE fleet SET photo_file_id=?2 WHERE id=?1', [entity, f.id]);
       }
       ctx.audit('ARCHIVO_SUBIDO', MODULE[type] ?? 'accounts', entity, `Archivo «${name}» adjuntado`, { file_id: f.id, sha256: hash });
       await ctx.flush();
@@ -135,6 +141,7 @@ route('DELETE', '/files/:id', {}, async (ctx) => {
   if (f.entity_type === 'document' && await armed(ctx.db, f.entity_id)) throw conflict('Este archivo sustenta la autorización de artillado en vigor. Suspende primero el artillado.');
   await ctx.db.query('UPDATE files SET deleted_at=now() WHERE id=?1', [f.id]);
   await ctx.db.query('UPDATE profiles SET avatar_file_id=NULL WHERE avatar_file_id=?1', [f.id]);
+  await ctx.db.query('UPDATE fleet SET photo_file_id=NULL WHERE photo_file_id=?1', [f.id]);
   ctx.audit('ARCHIVO_ELIMINADO', MODULE[f.entity_type] ?? 'accounts', f.entity_id, `Archivo «${f.filename}» eliminado`, { file_id: f.id });
 });
 

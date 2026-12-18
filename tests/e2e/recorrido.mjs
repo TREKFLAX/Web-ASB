@@ -124,6 +124,34 @@ await step('configuración y matriz de permisos con efecto inmediato', async () 
   await chief.p.locator('[data-v=sys]').click(); await chief.p.waitForSelector('[data-k=alerts]'); await chief.p.locator('[data-k=alerts] [name=certification_days]').fill('45'); await chief.p.locator('[data-k=alerts] button[type=submit]').click(); await chief.see('Configuración guardada'); await chief.shot('25-configuracion');
 });
 await step('perfil: fotografía, contacto y sesiones', async () => { await asp.go('#/perfil'); await asp.act('photo'); await asp.fill({ file: png }); await asp.send(); await asp.p.waitForSelector('img.avatar'); await asp.go('#/perfil'); await asp.act('edit'); await asp.fill({ bio: 'Piloto en formación' }); await asp.send(); await asp.see('Esta sesión'); await asp.shot('26-perfil'); });
+let shiftAt = 0;
+await step('inicio de turno: foto de aeronave, turno en vivo con reloj y turno con horas', async () => {
+  await chief.go('#/flota'); await chief.p.locator('#view a', { hasText: 'AIR-40' }).click(); await chief.p.waitForSelector('[data-act=cover]'); await chief.act('cover'); await chief.fill({ file: foto }); await chief.p.waitForSelector('.upload-preview:not([hidden])'); await chief.send();
+  await chief.p.waitForSelector('.craft-cover img'); assert.ok(await chief.p.locator('.craft-cover img').evaluate((i) => new Promise((r) => (i.complete ? r(i.naturalWidth) : (i.onload = () => r(i.naturalWidth))))) > 0, 'la foto de la aeronave se carga');
+  await asp.go('#/turno'); await asp.p.locator('.craft', { hasText: 'AIR-40' }).locator('[data-act=start]').click(); await asp.fill({ mission_type: 'Patrullaje', origin: 'LSIA' }); await asp.send(); shiftAt = Date.now();
+  await asp.see('Estás en servicio'); const t1 = await asp.p.locator('.timer.huge').textContent(); await asp.p.waitForTimeout(2100); const t2 = await asp.p.locator('.timer.huge').textContent();
+  assert.notEqual(t1, t2, 'el reloj del turno avanza'); assert.match(t2, /^00:00:0\d$/); await asp.shot('26a-turno');
+  await chief.go('#/turno'); await chief.see('En servicio'); assert.equal(await chief.p.locator('.craft.live').count(), 1);
+  const ayer = new Date(Date.now() - 864e5 - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  await chief.act('manual'); await chief.fill({ fleet_id: 'AIR-60', date: ayer, start: '23:10', end: '00:40', mission_type: 'Entrenamiento', destination: 'Sandy Shores' }); await chief.send(); await chief.see('TUR-00002'); await chief.see('1 h 30 min');
+  await chief.shot('26b-turnos');
+});
+await step('canal de sanciones: publicar, ver y anular', async () => {
+  await sup.go('#/sanciones'); await sup.act('new'); await sup.fill({ personnel_id: 'Mario Vega', kind: 'Advertencia escrita', severity: 'Leve', reason: 'Aterrizaje fuera de la zona señalizada del helipuerto.', measure: 'Repaso del SOP de aterrizaje' }); await sup.send(); await sup.see('SAN-0001');
+  await asp.go('#/sanciones'); await asp.see('Aterrizaje fuera de la zona'); assert.equal(await asp.p.locator('#view [data-act=annul]').count(), 0, 'el sancionado no puede anularla'); await asp.shot('26c-sanciones');
+  await sup.act('annul'); await sup.fill({ note: 'Revisado el vídeo: aterrizó dentro.' }); await sup.send(); await sup.p.locator('[data-act=st][data-v=Anulada]').click(); await sup.see('Revisado el vídeo');
+});
+await step('sugerencias: anónima, apoyo y respuesta', async () => {
+  await asp.go('#/sugerencias'); await asp.act('new'); await asp.fill({ title: 'Lista de comprobación pre-vuelo', category: 'Operativa', body: 'Añadir una lista de comprobación antes de despegar en el inicio de turno.', anonymous: true }); await asp.send(); await asp.see('Tuya, anónima');
+  await chief.go('#/sugerencias'); await chief.see('Anónima'); assert.equal(await chief.p.locator('#view', { hasText: 'Mario' }).count(), 0, 'la anónima no muestra el nombre');
+  await chief.act('vote'); await chief.p.waitForSelector('.vote.on'); await chief.act('respond'); await chief.fill({ status: 'Aceptada', response: 'Buena idea: la preparamos para la próxima versión.' }); await chief.send();
+  await chief.p.locator('[data-act=tab][data-v=Aceptadas]').click(); await chief.see('Buena idea'); await chief.shot('26d-sugerencias');
+});
+await step('inicio de turno: finalizar y generar el vuelo', async () => {
+  const wait = 62000 - (Date.now() - shiftAt); if (wait > 0) await asp.p.waitForTimeout(wait);
+  await asp.go('#/turno'); await asp.p.locator('.my-shift [data-act=finish]').click(); await asp.fill({ destination: 'Paleto Bay' }); await asp.send(); await asp.see('pendiente de validar');
+  assert.equal(await asp.p.locator('.my-shift').count(), 0); await asp.go('#/vuelos'); await asp.see('Paleto Bay');
+});
 await step('novedades: registro de una unidad, aviso urgente y cierre', async () => {
   await asp.go('#/novedades'); await asp.act('new'); await asp.fill({ title: 'AIR-40 con aviso de presión de aceite', category: 'Avería', priority: 'Urgente', department: 'Parks', fleet_id: 'AIR-40', body: 'Aviso intermitente en vuelo sobre Paleto. Aterrizaje sin incidencias.' }); await asp.pick('personnel', 'Mario Vega'); await asp.send(); await asp.see('NOV-0001');
   await sup.p.reload(); await sup.p.waitForFunction(() => !document.querySelector('#unread').hidden); await sup.go('#/novedades'); await sup.shot('28-novedades'); await sup.act('open'); await sup.shot('28b-novedad', false);
@@ -152,7 +180,7 @@ await step('copias: creación, verificación, ZIP de archivos y restauración', 
 await step('modo oscuro, móvil sin desbordes y cierre de sesión', async () => {
   await chief.go('#/dashboard'); await chief.p.click('#theme'); await chief.shot('30-oscuro'); const st = await chief.ctx.storageState();
   const mob = await device('móvil', { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, storageState: st }); await mob.p.goto(B); await mob.p.waitForSelector('.figures'); await mob.p.click('.menu-btn'); await mob.shot('31-movil-menu', false); await mob.p.locator('.veil').click({ position: { x: 360, y: 400 } });
-  for (const r of ['dashboard', 'operaciones', 'vuelos', 'novedades', 'galeria', 'clasificacion', 'flota', 'calendario', 'artillado', 'personal', 'divisiones', 'certificaciones', 'academia', 'disciplina', 'anuncios', 'documentos', 'informes', 'solicitudes', 'cuentas', 'auditoria', 'configuracion', 'copias', 'perfil']) { await mob.go(`#/${r}`); const w = await mob.p.evaluate(() => document.documentElement.scrollWidth); if (w > 391) problems.push(`Desborde móvil en ${r}: ${w}px`); if (['dashboard', 'calendario', 'personal', 'galeria', 'clasificacion'].includes(r)) await mob.shot(`32-movil-${r}`); }
+  for (const r of ['dashboard', 'turno', 'sanciones', 'sugerencias', 'operaciones', 'vuelos', 'novedades', 'galeria', 'clasificacion', 'flota', 'calendario', 'artillado', 'personal', 'divisiones', 'certificaciones', 'academia', 'disciplina', 'anuncios', 'documentos', 'informes', 'solicitudes', 'cuentas', 'auditoria', 'configuracion', 'copias', 'perfil']) { await mob.go(`#/${r}`); const w = await mob.p.evaluate(() => document.documentElement.scrollWidth); if (w > 391) problems.push(`Desborde móvil en ${r}: ${w}px`); if (['dashboard', 'turno', 'calendario', 'personal', 'galeria', 'clasificacion'].includes(r)) await mob.shot(`32-movil-${r}`); }
   await chief.p.click('.top [data-act=logout]'); await chief.p.waitForSelector('text=Recuperar acceso'); await chief.shot('33-acceso-oscuro', false);
 });
 await browser.close();

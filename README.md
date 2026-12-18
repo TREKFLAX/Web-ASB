@@ -62,7 +62,14 @@ Al superar un límite, el portal da error hasta la medianoche UTC. Mientras siga
 
 ## Módulos
 
-Dashboard, Personal, Rangos y divisiones, Clasificación, Cuentas, Solicitudes, Flota, Horas de vuelo, Novedades, Operaciones, Certificaciones, Academia, Disciplina, Calendario, Anuncios, Documentación, Foro de fotos, Informes, Auditoría, Notificaciones, Artillado, Configuración y Copias de seguridad.
+Dashboard, Inicio de turno, Personal, Rangos y divisiones, Clasificación, Cuentas, Solicitudes, Flota, Horas de vuelo, Novedades, Operaciones, Certificaciones, Academia, Disciplina, Canal de sanciones, Calendario, Anuncios, Documentación, Foro de fotos, Sugerencias, Informes, Auditoría, Notificaciones, Artillado, Configuración y Copias de seguridad.
+
+### Añadido en la versión 2.2 (prueba interna)
+
+- **Inicio de turno.** Tablero con todas las aeronaves (disponible, en servicio o en mantenimiento). Un turno puede iniciarse **en vivo** (el reloj corre hasta pulsar «Finalizar») o registrarse **con hora de inicio y de finalización**. Al terminar se crea el vuelo, pendiente de validar, con la duración exacta. Mientras dura, la aeronave figura «En vuelo» y ni ella ni su tripulación pueden empezar otro turno. Si la hora de fin es anterior a la de inicio, el turno cruzó la medianoche.
+- **Foto de cada aeronave.** Se sube desde su ficha en Flota (se reduce en el navegador a 1600 px). Sin foto, se muestra una silueta según el tipo.
+- **Canal de sanciones.** Lo leen todos los rangos; publican Flight Supervisor y superiores, solo sobre rangos inferiores. Cada comunicado indica tipo, gravedad, motivo, medida y fechas, y pasa solo a «Cumplida» al vencer. Puede vincularse a un expediente de Disciplina, cuyos hechos siguen siendo reservados. Se puede anular con motivo.
+- **Sugerencias.** Todos envían y apoyan; Deputy Chief Air y Chief Air responden y cambian el estado (recibida, en estudio, aceptada, implementada, descartada). En las anónimas el buzón no muestra el nombre a nadie, pero el registro de auditoría sí guarda quién la envió.
 
 ### Añadido en la versión 2.1 (prueba interna)
 
@@ -136,8 +143,8 @@ ASB_SETUP_SECRET=el-mismo-secreto npm run test:e2e
 
 | Batería | Resultado |
 |---|---|
-| API en workerd, incluido el acceso simultáneo | 44 de 44 |
-| Recorrido en Chromium, con varios usuarios y móvil | 27 de 27 flujos |
+| API en workerd, incluido el acceso simultáneo | 51 de 51 |
+| Recorrido en Chromium, con varios usuarios y móvil | 31 de 31 flujos |
 | Empaquetado con Wrangler | Correcto |
 
 **No probado:** la publicación en una cuenta real de Cloudflare, el disparo del cron por su reloj (sí su código), ni navegadores distintos de Chromium. `publicar.mjs` se ha probado con una simulación de Wrangler, no contra Cloudflare.
