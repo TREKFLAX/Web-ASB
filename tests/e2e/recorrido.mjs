@@ -154,7 +154,7 @@ await step('inicio de turno: finalizar y generar el vuelo', async () => {
 });
 await step('novedades: registro de una unidad, aviso urgente y cierre', async () => {
   await asp.go('#/novedades'); await asp.act('new'); await asp.fill({ title: 'AIR-40 con aviso de presión de aceite', category: 'Avería', priority: 'Urgente', department: 'Parks', fleet_id: 'AIR-40', body: 'Aviso intermitente en vuelo sobre Paleto. Aterrizaje sin incidencias.' }); await asp.pick('personnel', 'Mario Vega'); await asp.send(); await asp.see('NOV-0001');
-  await sup.p.reload(); await sup.p.waitForFunction(() => !document.querySelector('#unread').hidden); await sup.go('#/novedades'); await sup.shot('28-novedades'); await sup.act('open'); await sup.shot('28b-novedad', false);
+  await sup.p.reload(); await sup.p.waitForFunction(() => { const u = document.querySelector('#unread'); return u && !u.hidden; }); await sup.go('#/novedades'); await sup.shot('28-novedades'); await sup.act('open'); await sup.shot('28b-novedad', false);
   await sup.top().locator('[data-act=st]').click(); await sup.fill({ note: 'Revisado en hangar: sensor sustituido.' }); await sup.send(); await sup.see('Resuelto');
 });
 await step('foro de fotos: publicar, me gusta y comentar', async () => {
