@@ -1,11 +1,11 @@
 {
   "name": "asb-management-system",
-  "version": "2.2.0",
+  "version": "2.4.0",
   "private": true,
   "type": "module",
   "description": "Sistema oficial de gestión del Air Support Bureau (SASPS - GTAHUB) sobre Cloudflare Workers.",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.19.0"
   },
   "scripts": {
     "dev": "wrangler dev",

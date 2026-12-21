@@ -39,7 +39,8 @@ async function checkCert(ctx, personnelId, certId) {
   if (p.status === 'Baja') throw conflict('El miembro está de baja.');
   const c = await ctx.db.one('SELECT c.*, r.name AS min_rank FROM certifications c JOIN ranks r ON r.id=c.min_rank_id WHERE c.id=?1', [certId]);
   if (!c) throw notFound('La certificación ya no existe.');
-  if (c.requires_armament && !(await ctx.db.one('SELECT 1 FROM armament_authorizations WHERE active'))) throw conflict('El artillado está SUSPENDIDO — PENDIENTE DE AUTORIZACIÓN OFICIAL. No se puede conceder esta habilitación.');
+  // La certificación AD-ARTILLADO acredita formación; jamás concede autorización de misión.
+  // El uso especial se valida por operación mediante doble aprobación en /armament.
   if (p.rank_id < c.min_rank_id) throw conflict(`${c.code} requiere el rango ${c.min_rank} o superior.`);
   return { p, c };
 }

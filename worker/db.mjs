@@ -1,7 +1,7 @@
 // Acceso a la base SQLite del Durable Object, con la misma interfaz en toda la aplicación.
 const NOW = `strftime('%Y-%m-%dT%H:%M:%fZ','now')`;
 // SQLite guarda los booleanos como 0/1 y el JSON como texto: aquí se devuelven con su tipo.
-const BOOL = new Set(['is_founder', 'must_change_password', 'remember', 'model_pending', 'requires_armament', 'active', 'pinned', 'read', 'broadcast', 'current', 'touch', 'as_pilot', 'same_aircraft',
+const BOOL = new Set(['is_founder', 'must_change_password', 'remember', 'model_pending', 'requires_armament', 'active', 'pinned', 'read', 'broadcast', 'current', 'touch', 'as_pilot', 'same_aircraft', 'fto_designated',
   'can_view', 'can_create', 'can_edit', 'can_delete', 'can_approve', 'view', 'create', 'edit', 'delete', 'approve']);
 const JSONC = new Set(['value', 'details', 'counts', 'permissions', 'crew', 'members', 'personnel', 'aircraft', 'files', 'evaluations', 'specializations']);
 

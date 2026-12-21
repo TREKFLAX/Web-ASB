@@ -293,32 +293,3 @@ route('DELETE', '/operations/:id', { perm: ['operations', 'delete'] }, async (ct
   await ctx.db.query(`UPDATE files SET deleted_at=now() WHERE entity_type='operation' AND entity_id=?1 AND deleted_at IS NULL`, [o.id]);
   ctx.audit('OPERACION_ELIMINADA', 'operations', o.id, `${o.code} eliminada`, { before: o });
 });
-
-/* ---------- Artillado ---------- */
-route('GET', '/armament', { perm: ['armament', 'view'] }, async ({ db }) => {
-  const list = await db.rows(`SELECT a.*, d.code AS document_code, d.title AS document_title, p.name AS responsible, p.badge AS responsible_badge, coalesce(rp.name,ru.username) AS registered, coalesce(vp.name,vu.username) AS revoked
-    FROM armament_authorizations a JOIN documents d ON d.id=a.document_id JOIN personnel p ON p.id=a.responsible_id LEFT JOIN users ru ON ru.id=a.registered_by LEFT JOIN personnel rp ON rp.id=ru.personnel_id
-    LEFT JOIN users vu ON vu.id=a.revoked_by LEFT JOIN personnel vp ON vp.id=vu.personnel_id ORDER BY a.created_at DESC`);
-  return {
-    enabled: list.some((a) => a.active), history: list,
-    documents: await db.rows(`SELECT d.id, d.code, d.title FROM documents d WHERE d.category='Autorización' AND d.status='Vigente' AND EXISTS (SELECT 1 FROM files f WHERE f.entity_type='document' AND f.entity_id=d.id AND f.deleted_at IS NULL) ORDER BY d.code`),
-  };
-});
-route('POST', '/armament/authorize', { perm: ['armament', 'approve'] }, async (ctx) => {
-  const { db, user } = ctx;
-  const d = parse(ctx.body, { document_id: t.uuid({ req: true }), reference: t.text(80, { req: true, min: 3 }), responsible_id: t.uuid({ req: true }), authorized_on: t.date({ req: true }), notes: t.text(2000) });
-  const doc = await db.one(`SELECT d.code FROM documents d WHERE d.id=?1 AND d.category='Autorización' AND d.status='Vigente' AND EXISTS (SELECT 1 FROM files f WHERE f.entity_type='document' AND f.entity_id=d.id AND f.deleted_at IS NULL)`, [d.document_id]);
-  if (!doc) throw bad('Revisa los campos marcados.', { document_id: 'Debe ser un documento vigente de categoría «Autorización» con el archivo oficial adjunto.' });
-  if (d.authorized_on > new Date(Date.now() + 864e5).toISOString().slice(0, 10)) throw bad('Revisa los campos marcados.', { authorized_on: 'La fecha no puede ser futura.' });
-  const a = await db.one('INSERT INTO armament_authorizations (document_id,reference,responsible_id,authorized_on,notes,registered_by) VALUES (?1,?2,?3,?4,?5,?6) RETURNING id', [d.document_id, d.reference, d.responsible_id, d.authorized_on, d.notes, user.id]);
-  ctx.audit('ARTILLADO_AUTORIZADO', 'armament', a.id, `Artillado autorizado según ${doc.code} (${d.reference})`, d);
-  ctx.notifyRole('armament', 'view', 'Artillado autorizado', `Referencia ${d.reference}`, '#/artillado');
-});
-route('POST', '/armament/suspend', { perm: ['armament', 'approve'] }, async (ctx) => {
-  const d = parse(ctx.body, { reason: t.text(1000, { req: true, min: 5 }) });
-  const a = await ctx.db.one('UPDATE armament_authorizations SET active=false, revoked_at=now(), revoked_by=?1, revoke_reason=?2 WHERE active RETURNING id, reference', [ctx.user.id, d.reason]);
-  if (!a) throw conflict('El artillado ya está suspendido.');
-  const c = await ctx.db.rows(`UPDATE personnel_certifications SET status='Suspendida' WHERE status='Vigente' AND certification_id IN (SELECT id FROM certifications WHERE requires_armament) RETURNING id`);
-  ctx.audit('ARTILLADO_SUSPENDIDO', 'armament', a.id, `Artillado suspendido (${a.reference})`, { reason: d.reason, certifications_suspended: c.length });
-  ctx.notifyRole('armament', 'view', 'Artillado suspendido', d.reason, '#/artillado');
-});

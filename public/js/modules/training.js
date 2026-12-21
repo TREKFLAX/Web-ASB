@@ -29,6 +29,61 @@ export async function certifications(el) {
   });
 }
 
+
+/* ---------- Evaluación y designación FTO ---------- */
+export async function fto(el) {
+  const d = await api.get('/fto');
+  const head = [6, 7].includes(Number(S.me?.rank_id)) && can('academy', 'approve');
+  const reviewer = Number(S.me?.rank_id) >= 5 && can('academy', 'approve');
+  const manageable = (p) => manages({ id: p.id, rank_id: p.rank_id });
+  const memberRows = d.members.map((p) => ({ ...p, manageable: manageable(p) }));
+  const t = table({ el, key: 'fto-members', rows: memberRows, search: (r) => `${r.name} ${r.badge} ${r.callsign} ${r.rank_name}`, filters: [
+    { label: 'Todos los estados FTO', options: ['No designado', 'Pendiente de evaluación', 'Apto', 'No apto', 'Caducado'], test: (r, v) => r.fto_status === v },
+    { label: 'Todos los rangos', options: [...new Set(d.members.map((r) => r.rank_name))], test: (r, v) => r.rank_name === v },
+  ], tools: html`<span class="small soft">Evaluación aprobatoria: 80/100 y mínimo 12/20 en cada criterio. Vigencia: 90 días.</span>`,
+    cols: [
+      { label: 'Miembro', cell: (r) => html`<b>[${r.badge}] ${r.name}</b><br><span class="small muted">${r.callsign || 'Sin callsign'}</span>`, csv: (r) => r.name },
+      { label: 'Rango', cell: (r) => rank(r.rank_id, r.rank_name), csv: (r) => r.rank_name },
+      { label: 'Designación', cell: (r) => tag(r.fto_designated ? 'Designado' : 'No designado'), csv: (r) => r.fto_designated ? 'Designado' : 'No designado' },
+      { label: 'Evaluación', cell: (r) => tag(r.fto_status), csv: (r) => r.fto_status },
+      { label: 'Válido hasta', cell: (r) => fdate(r.fto_valid_until), csv: (r) => r.fto_valid_until },
+      { label: '', cell: (r) => html`<div class="acts">${head && r.manageable && html`<button class="btn s" data-act="designate" data-id="${r.id}" data-next="${r.fto_designated ? 'false' : 'true'}">${r.fto_designated ? 'Retirar FTO' : 'Designar FTO'}</button>`}${reviewer && r.manageable && r.fto_designated && html`<button class="btn s main" data-act="review" data-id="${r.id}">Evaluar</button>`}</div>` },
+    ], none: empty('academy', 'Sin candidatos', 'Los candidatos FTO deben ser Flight Instructor o superiores.')
+  });
+  const historyPanel = document.createElement('div'); historyPanel.className = 'stack';
+  const historyTitle = document.createElement('h2'); historyTitle.textContent = 'Historial de evaluaciones FTO';
+  const historyBox = document.createElement('div'); historyPanel.append(historyTitle, historyBox);
+  table({ el: historyBox, key: 'fto-history', rows: d.reviews, csv: 'evaluaciones-fto', search: (r) => `${r.code} ${r.member} ${r.badge} ${r.evaluator}`, cols: [
+    { label: 'Evaluación', cell: (r) => html`<span class="mono">${r.code}</span>`, csv: (r) => r.code },
+    { label: 'Miembro', cell: (r) => `[${r.badge}] ${r.member}`, csv: (r) => r.member },
+    { label: 'Evaluador', cell: (r) => r.evaluator || '—', csv: (r) => r.evaluator },
+    { label: 'Nota', r: true, cell: (r) => `${r.total_score}/100`, csv: (r) => r.total_score },
+    { label: 'Resultado', cell: (r) => tag(r.status), csv: (r) => r.status },
+    { label: 'Vigencia', cell: (r) => fdate(r.valid_until), csv: (r) => r.valid_until },
+    { label: 'Fecha', cell: (r) => fdate(r.reviewed_on), csv: (r) => r.reviewed_on },
+  ], none: empty('certifications', 'Sin evaluaciones FTO', 'Las evaluaciones realizadas aparecerán aquí.') });
+  el.append(historyPanel);
+  on(el, {
+    designate: (x) => {
+      const p = d.members.find((r) => r.id === x.id);
+      const next = x.next === 'true';
+      openForm({ title: `${next ? 'Designar' : 'Retirar'} FTO · ${p.name}`, size: 's', submit: next ? 'Designar' : 'Retirar designación', fields: [{ type: 'note', content: html`<p>La designación FTO es una responsabilidad formativa, no un rango adicional. La habilitación queda pendiente hasta superar la evaluación.</p>` }, { name: 'reason', label: 'Motivo', type: 'textarea', req: true, full: true }], onSubmit: (f) => api.post(`/fto/${p.id}/designate`, { designated: next, ...f }), done: next ? 'FTO designado; falta evaluación' : 'Designación FTO retirada', ...R() });
+    },
+    review: (x) => {
+      const p = d.members.find((r) => r.id === x.id);
+      openForm({ title: `Evaluación FTO · ${p.name}`, size: 'l', submit: 'Registrar evaluación', fields: [
+        { type: 'note', content: html`<p>Evalúa el conocimiento del manual y la normativa, la aplicación de protocolos, la capacidad docente, las comunicaciones y la calidad de los registros. Cada criterio se puntúa de 0 a 20.</p><p class="notice warn">Apto: mínimo 80/100 y al menos 12 puntos en todos los criterios. Vigencia de la habilitación: 90 días.</p>` },
+        { name: 'manual_score', label: 'Conocimiento del manual (0–20)', type: 'number', min: 0, maxn: 20, req: true, value: 16 },
+        { name: 'protocol_score', label: 'Aplicación de protocolos (0–20)', type: 'number', min: 0, maxn: 20, req: true, value: 16 },
+        { name: 'instruction_score', label: 'Metodología de instrucción (0–20)', type: 'number', min: 0, maxn: 20, req: true, value: 16 },
+        { name: 'communication_score', label: 'Comunicaciones y coordinación (0–20)', type: 'number', min: 0, maxn: 20, req: true, value: 16 },
+        { name: 'records_score', label: 'Registros y trazabilidad (0–20)', type: 'number', min: 0, maxn: 20, req: true, value: 16 },
+        { name: 'notes', label: 'Observaciones y plan de mejora', type: 'textarea', full: true, rows: 4 },
+      ], onSubmit: (f) => api.post(`/fto/${p.id}/reviews`, f), done: (r) => `Evaluación ${r.status}: ${r.total_score}/100`, ...R() });
+    },
+  });
+}
+
 /* ---------- Academia ---------- */
 const courseFields = [{ name: 'code', label: 'Código', req: true, max: 24, mono: true }, { name: 'phase', label: 'Fase', max: 40 }, { name: 'name', label: 'Nombre', req: true, full: true, max: 120 }, { name: 'pass_score', label: 'Nota mínima', type: 'number', min: 1, maxn: 100, req: true }, { name: 'description', label: 'Descripción', type: 'textarea', full: true }, { name: 'active', label: 'Curso activo', type: 'check' }];
 export async function academy(el) {

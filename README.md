@@ -60,6 +60,22 @@ Con ese historial equivale a unas 950 aperturas del Dashboard al día. Con menos
 
 Al superar un límite, el portal da error hasta la medianoche UTC. Mientras sigas en el plan Free no hay cargos por exceso.
 
+## Reforma operativa 2.4
+- **FTO:** Flight Supervisor recibe permiso de evaluación conforme al SOP-009; la designación sigue reservada a Chief Air/Deputy Chief Air.
+- **SAR y marítimo:** los formularios solo ofrecen coordinadores activos con SAR-OPS o MAR-AIR vigente; el backend vuelve a validar la certificación.
+
+- **Artillado:** suspensión general permanente como estado por defecto. Los usos excepcionales requieren documento departamental adjunto, operación, aeronave, responsable habilitado, propósito, alcance y ventana máxima de seis horas. La autorización se crea únicamente con dos firmas independientes de Chief Air y Deputy Chief Air; la antigua ruta de autorización directa está deshabilitada.
+- **Sanciones de artillado y Helicam:** los incidentes abren expediente de investigación. La medida propuesta sobre una certificación se aplica solo al resolver el expediente como procedente; si se anula, no se ejecuta. Una autorización especial concreta puede retirarse cautelarmente mientras se investiga. El reentrenamiento asigna el curso correspondiente (ART-01 o HEL-01).
+- **FTO:** designación reservada a Chief Air/Deputy Chief Air para Flight Instructor o superior activo. La evaluación puntúa cinco criterios de 0 a 20; apto requiere 80/100 y mínimo 12 en cada criterio. FTO-CERT vence a los 90 días.
+- **SAR / ByR:** módulo de misiones con responsable certificado SAR-OPS, personal, aeronave, estados y resultado. SOP-006 incluye un programa de activación de 30 días.
+- **Apoyo marítimo:** módulo MAR con coordinador MAR-AIR, registro de observación y transferencia. La unidad marítima conserva el mando del incidente.
+- **Documentación:** los SOP-005 a SOP-009 están incorporados en la base de datos y visibles desde Documentación. No se pueden borrar los SOP oficiales; SOP-005 y los procedimientos SAR, marítimo, Helicam y FTO son visibles para todos los rangos.
+- **Base de datos y backups:** migraciones 0007–0008, esquema de backup `cf-0008` y compatibilidad de restauración con `cf-0006`, `cf-0007` y anteriores. Al restaurar se conserva el contenido vigente de los SOP oficiales y se desactivan preventivamente autorizaciones especiales activas.
+
+**Instalación:** esta versión requiere Node.js 22.19.0 o posterior por el requisito de Wrangler 4.175. El script `publicar.mjs` verifica la versión antes de instalar o desplegar.
+
+**Estado de verificación:** migraciones 0001–0008 probadas en SQLite; sintaxis de módulos revisada. No se ha desplegado en una cuenta Cloudflare real desde este entorno. La ejecución completa de Wrangler/tests de workerd requiere Node.js 22.19.0 o posterior.
+
 ## Módulos
 
 Dashboard, Inicio de turno, Personal, Rangos y divisiones, Clasificación, Cuentas, Solicitudes, Flota, Horas de vuelo, Novedades, Operaciones, Certificaciones, Academia, Disciplina, Canal de sanciones, Calendario, Anuncios, Documentación, Foro de fotos, Sugerencias, Informes, Auditoría, Notificaciones, Artillado, Configuración y Copias de seguridad.

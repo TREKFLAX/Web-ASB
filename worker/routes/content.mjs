@@ -17,7 +17,7 @@ const docSchema = {
   summary: t.text(500), body: t.text(60000), status: t.oneOf(['Vigente', 'Archivado'], { req: true }), pinned: t.bool(),
 };
 const DC = Object.keys(docSchema);
-const armed = (db, id) => db.one('SELECT 1 FROM armament_authorizations WHERE active AND document_id=?1', [id]);
+const armed = (db, id) => db.one("SELECT 1 FROM armament_authorizations WHERE active=1 AND document_id=?1 AND starts_at<=now() AND expires_at>now() LIMIT 1", [id]);
 route('GET', '/documents', { perm: ['documents', 'view'] }, ({ db, user }) => db.rows(
   `SELECT d.*, r.name AS min_rank, coalesce(p.name,u.username) AS author,
      (SELECT coalesce(json_group_array(json_object('id',f.id,'filename',f.filename,'mime',f.mime,'size',f.size) ORDER BY f.created_at),'[]') FROM files f WHERE f.entity_type='document' AND f.entity_id=d.id AND f.deleted_at IS NULL) AS files
@@ -37,12 +37,15 @@ route('POST', '/documents', { perm: ['documents', 'create'] }, async (ctx) => {
 route('PUT', '/documents/:id', { perm: ['documents', 'edit'] }, async (ctx) => {
   const d = parse(ctx.body, { ...docSchema, version: common.version() }); docRank(ctx.user, d);
   const b = await visibleDoc(ctx, ctx.params.id, d.version);
+  const systemSop = ['SOP-005','SOP-006','SOP-007','SOP-008','SOP-009'].includes(b.code);
+  if (systemSop && (d.code !== b.code || d.status !== 'Vigente' || d.min_rank_id !== 1)) throw conflict('Los SOP oficiales de la reforma no se pueden renombrar, archivar ni restringir por rango. Edita su contenido conservando esos datos.');
   if ((d.status === 'Archivado' || d.category !== 'Autorización') && await armed(ctx.db, b.id)) throw conflict('Este documento sustenta la autorización de artillado en vigor. Suspende primero el artillado.');
   await ctx.db.query(`UPDATE documents SET ${DC.map((k, i) => `${k}=?${i + 2}`)} WHERE id=?1`, [b.id, ...DC.map((k) => d[k])]);
   ctx.audit('DOCUMENTO_EDITADO', 'documents', b.id, `${d.code} · ${d.title}${b.edition !== d.edition ? ` (edición ${b.edition} → ${d.edition})` : ''}`);
 });
 route('DELETE', '/documents/:id', { perm: ['documents', 'delete'] }, async (ctx) => {
   const b = await visibleDoc(ctx, ctx.params.id);
+  if (['SOP-005','SOP-006','SOP-007','SOP-008','SOP-009'].includes(b.code)) throw conflict('Los SOP oficiales de la reforma no se pueden eliminar. Puedes editar su contenido manteniendo el código documental.');
   await ctx.db.query('DELETE FROM documents WHERE id=?1', [b.id]);
   await ctx.db.query(`UPDATE files SET deleted_at=now() WHERE entity_type='document' AND entity_id=?1 AND deleted_at IS NULL`, [b.id]);
   ctx.audit('DOCUMENTO_ELIMINADO', 'documents', b.id, `${b.code} eliminado`);

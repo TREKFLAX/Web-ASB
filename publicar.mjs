@@ -12,7 +12,8 @@ const say = (t) => console.log(`\n=== ${t}`);
 const stop = (t) => { console.error(`\nNo se ha podido continuar: ${t}`); process.exit(1); };
 const wrangler = (args, o = {}) => spawnSync(process.execPath, [bin, ...args], { cwd: root, stdio: 'inherit', encoding: 'utf8', env: { ...process.env, WRANGLER_HIDE_BANNER: 'true' }, ...o });
 
-if (Number(process.versions.node.split('.')[0]) < 22) stop('necesitas Node.js 22 o posterior. Descárgalo en https://nodejs.org');
+const [nodeMajor, nodeMinor, nodePatch] = process.versions.node.split('.').map(Number);
+if (nodeMajor < 22 || (nodeMajor === 22 && (nodeMinor < 19 || (nodeMinor === 19 && nodePatch < 0)))) stop('necesitas Node.js 22.19.0 o posterior. Wrangler 4.175 requiere esa versión mínima. Descárgalo en https://nodejs.org');
 if (!existsSync(bin)) {
   say('Instalando las herramientas de Cloudflare');
   if (spawnSync('npm ci', { cwd: root, stdio: 'inherit', shell: true }).status) stop('ha fallado la instalación. Revisa tu conexión a Internet.');

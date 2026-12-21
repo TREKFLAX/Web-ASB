@@ -6,4 +6,5 @@ import './routes/training.mjs';
 import './routes/content.mjs';
 import './routes/system.mjs';
 import './routes/community.mjs';
+import './routes/reform.mjs';
 export { handle } from './router.mjs';

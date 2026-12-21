@@ -28,7 +28,7 @@ route('GET', '/lookups', {}, async ({ db }) => ({
   courses: await db.rows('SELECT id, code, name, pass_score FROM academy_courses WHERE active ORDER BY code'),
   specializations: await db.rows('SELECT id, code, name FROM specializations ORDER BY name'),
   departments: await departments(db),
-  armament_enabled: Boolean(await db.one('SELECT 1 FROM armament_authorizations WHERE active')),
+  armament_enabled: false,
 }));
 
 route('GET', '/personnel', { perm: ['personnel', 'view'] }, async ({ db, user }) => {

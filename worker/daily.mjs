@@ -17,6 +17,26 @@ export const runDaily = (context) => context.lock(async () => {
     for (const o of old) await blobs.delete(o.blob_key);
     Object.assign(out, { backup: b.id, pruned: old.length });
   }
+  // Rehabilitar automáticamente una certificación tras cumplir una suspensión temporal,
+  // siempre que su fecha de vencimiento original siga vigente.
+  const reinstated = await db.rows(`UPDATE personnel_certifications SET status='Vigente', suspended_until=NULL, alerted_at=NULL
+    WHERE status='Suspendida' AND suspended_until IS NOT NULL AND suspended_until<=date('now')
+      AND (expires_on IS NULL OR expires_on>=date('now')) RETURNING id,personnel_id`);
+  for (const x of reinstated) ctx.notifyPersonnel(x.personnel_id, 'Certificación reactivada', 'Ha finalizado el periodo de suspensión temporal. Comprueba que sigues cumpliendo los requisitos de habilitación.', '#/certificaciones');
+  if (reinstated.length) ctx.audit('CERTIFICACIONES_REACTIVADAS','certifications','',`${reinstated.length} certificación(es) reactivadas tras suspensión temporal`);
+
+  // Las autorizaciones especiales caducan por sí solas. El estado global del artillado continúa suspendido.
+  const expiredArmament = await db.rows(`UPDATE armament_authorizations SET active=0,revoked_at=coalesce(revoked_at,now()),
+    revoke_reason=CASE WHEN revoke_reason='' THEN 'Caducidad automática de la ventana autorizada.' ELSE revoke_reason END
+    WHERE active=1 AND expires_at IS NOT NULL AND expires_at<=now() RETURNING id,request_id,reference`);
+  for (const x of expiredArmament) {
+    if (x.request_id) await db.query(`UPDATE armament_requests SET status='Caducada',decision_reason='La ventana temporal de autorización ha expirado.' WHERE id=?1 AND status='Aprobada'`, [x.request_id]);
+  }
+  if (expiredArmament.length) {
+    ctx.audit('ARTILLADO_AUTORIZACIONES_CADUCADAS','armament','',`${expiredArmament.length} autorización(es) especiales caducadas`,{references:expiredArmament.map(x=>x.reference)});
+    ctx.notifyRole('armament','view','Autorización(es) especial(es) caducada(s)',expiredArmament.map(x=>x.reference).join(', '),'#/artillado');
+  }
+
   const { certification_days: days } = await setting(db, 'alerts');
   const exp = await db.rows(`SELECT pc.id, pc.personnel_id, pc.expires_on, c.code, p.name FROM personnel_certifications pc JOIN certifications c ON c.id=pc.certification_id JOIN personnel p ON p.id=pc.personnel_id
     WHERE p.status<>'Baja' AND pc.status='Vigente' AND pc.alerted_at IS NULL AND pc.expires_on <= date('now', '+' || ?1 || ' days')`, [days]);

@@ -21,7 +21,7 @@ route('GET', '/dashboard', { perm: ['dashboard', 'view'] }, async ({ db, user })
     (SELECT count(*) FROM operations) AS operations, (SELECT count(*) FROM operations WHERE status IN ('Planificada','En curso')) AS operations_open,
     (SELECT count(*) FROM personnel_certifications WHERE status='Vigente' AND (expires_on IS NULL OR expires_on>=current_date)) AS certifications,
     (SELECT count(*) FROM personnel_certifications WHERE status='Vigente' AND expires_on BETWEEN current_date AND date('now', '+' || ?1 || ' days')) AS expiring`, [alertDays]);
-  const out = { stats, armament_enabled: Boolean(await db.one('SELECT 1 FROM armament_authorizations WHERE active')) };
+  const out = { stats, armament_enabled: false };
   if (can(user, 'applications')) out.pending_applications = (await db.one(`SELECT count(*) AS n FROM membership_applications WHERE status IN ('Pendiente','En revisión')`)).n;
   if (can(user, 'fleet')) out.fleet = await db.rows(`SELECT f.id, f.callsign, f.game_model, f.real_model, f.model_pending, f.status, f.maintenance_interval, h.hours, max(h.hours-f.last_maintenance_hours,0) AS hours_since_maintenance FROM fleet f JOIN v_fleet_hours h ON h.fleet_id=f.id ORDER BY length(f.callsign), f.callsign`);
   if (can(user, 'flights')) out.months = await db.rows(`WITH RECURSIVE m(d) AS (SELECT date('now','start of month','-5 months') UNION ALL SELECT date(d,'+1 month') FROM m WHERE d < date('now','start of month'))

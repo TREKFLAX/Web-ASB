@@ -91,14 +91,61 @@ async function operation(el, id) {
 
 /* ---------- Artillado ---------- */
 export async function armament(el) {
-  const a = await api.get('/armament'), act = a.history.find((h) => h.active), ok = can('armament', 'approve');
-  paint(el, html`<div class="stack"><section class="status-plate ${a.enabled ? 'on' : ''}"><h2>${a.enabled ? 'AUTORIZADO' : a.history.length ? 'SUSPENDIDO' : 'SUSPENDIDO — PENDIENTE DE AUTORIZACIÓN OFICIAL'}</h2><p>${a.enabled ? `Referencia ${act.reference}, responsable ${act.responsible}, desde el ${fdate(act.authorized_on)}.` : 'No se puede conceder ninguna habilitación de artillado mientras no exista una autorización oficial en vigor.'}</p>${ok && html`<p><br>${a.enabled ? html`<button class="btn risk" data-act="off">Suspender artillado</button>` : html`<button class="btn main" data-act="onn">Registrar autorización oficial</button>`}</p>`}</section>
-    ${panel('Historial de autorizaciones', a.history.length ? html`<div class="scroll"><table><thead><tr><th>Referencia</th><th>Documento</th><th>Responsable</th><th>Fecha</th><th>Registrada por</th><th>Estado</th></tr></thead><tbody>${a.history.map((h) => html`<tr><td class="strong">${h.reference}</td><td>${h.document_code}, ${h.document_title}</td><td>[${h.responsible_badge}] ${h.responsible}</td><td>${fdate(h.authorized_on)}</td><td>${h.registered}</td><td>${h.active ? tag('Vigente') : html`${tag('Revocada')}<br><span class="small muted">${fdt(h.revoked_at)}, ${h.revoked}: ${h.revoke_reason}</span>`}</td></tr>`)}</tbody></table></div>` : empty('armament', 'Nunca autorizado', 'No consta ninguna autorización oficial de artillado.'), '', '')}</div>`);
+  const a = await api.get('/armament');
+  const certData = await api.get('/certifications');
+  const l = await lookups();
+  const head = [6, 7].includes(Number(S.me?.rank_id)) && can('armament', 'approve');
+  const canRequest = can('armament', 'create');
+  const certified = new Set(certData.assignments
+    .filter((x) => x.code === 'AD-ARTILLADO' && x.status === 'Vigente' && (!x.expires_on || x.expires_on >= today()))
+    .map((x) => x.personnel_id));
+  const responsibleOptions = people(l, (p) => certified.has(p.id) && p.status === 'Activo');
+
+  paint(el, html`<div class="stack">
+    <section class="status-plate">
+      <h2>ARTILLADO SUSPENDIDO</h2>
+      <p>La autorización general permanece suspendida. Solo podrán tramitarse usos especiales, limitados a una operación, aeronave, responsable y periodo concretos.</p>
+      <p class="notice warn">Ningún supervisor puede aprobar ni levantar esta suspensión. Cada solicitud necesita dos firmas independientes: Chief Air y Deputy Chief Air, además de la autorización departamental documentada.</p>
+      <div class="row wrap between"><span class="tag warn">Estado global: suspendido</span><span class="small soft">Autorizaciones especiales activas o programadas: ${a.active_special_uses || 0}</span></div>
+      <div class="row wrap mt"><a class="btn" href="#/documentos">Consultar documentación oficial</a>${canRequest && html`<button class="btn main" data-act="request">${icon('plus')}Solicitar uso especial</button>`}${head && a.active_special_uses > 0 && html`<button class="btn risk" data-act="suspend">Revocar todas las autorizaciones especiales</button>`}<button class="btn" data-act="incident">Registrar incidencia</button></div>
+    </section>
+    ${panel('Solicitudes de uso especial', a.requests.length ? html`<div class="scroll"><table><thead><tr><th>Solicitud</th><th>Operación y aeronave</th><th>Responsable</th><th>Ventana autorizada</th><th>Firmas</th><th>Estado</th><th></th></tr></thead><tbody>${a.requests.map((q) => {
+      const mineSigned = Number(S.me.rank_id) === 7 ? Boolean(q.chief_approved_by) : Number(S.me.rank_id) === 6 ? Boolean(q.deputy_approved_by) : true;
+      return html`<tr><td><b class="mono">${q.code}</b><br><span class="small muted">${q.reference}</span><br><span class="small muted">${q.document_code} · ${q.document_title}</span></td>
+        <td>${q.operation_code} · ${q.operation_title}<br><span class="mono">${q.callsign}</span><br><span class="small muted">${q.purpose}</span></td>
+        <td>[${q.responsible_badge}] ${q.responsible}</td>
+        <td>${fdt(q.starts_at)}<br>hasta ${fdt(q.expires_at)}</td>
+        <td><span class="small">Chief: ${q.chief_approver || 'Pendiente'}</span><br><span class="small">Deputy: ${q.deputy_approver || 'Pendiente'}</span></td>
+        <td>${tag(q.status)}${q.decision_reason && html`<br><span class="small muted">${q.decision_reason}</span>`}</td>
+        <td><div class="acts">${head && q.status === 'Pendiente' && !mineSigned && html`<button class="btn s main" data-act="approve" data-id="${q.id}">Registrar mi firma</button>`}${head && q.status === 'Pendiente' && html`<button class="btn s risk" data-act="reject" data-id="${q.id}">Rechazar</button>`}${head && q.status === 'Aprobada' && html`<button class="btn s risk" data-act="revoke" data-id="${q.id}">Revocar</button>`}</div></td></tr>`;
+    })}</tbody></table></div>` : empty('armament', 'Sin solicitudes', 'Las solicitudes de uso especial aparecerán aquí para su revisión.') )}
+    ${panel('Historial de autorizaciones por operación', a.history.length ? html`<div class="scroll"><table><thead><tr><th>Referencia</th><th>Documento</th><th>Operación</th><th>Aeronave</th><th>Responsable</th><th>Periodo</th><th>Firmas</th><th>Estado</th></tr></thead><tbody>${a.history.map((h) => html`<tr><td class="mono">${h.reference}</td><td>${h.document_code} · ${h.document_title}</td><td>${h.operation_code || '—'}</td><td class="mono">${h.callsign || '—'}</td><td>[${h.responsible_badge}] ${h.responsible}</td><td>${fdt(h.starts_at)}<br>${fdt(h.expires_at)}</td><td><span class="small">Chief: ${h.chief_approved_by ? 'Firmado' : '—'}</span><br><span class="small">Deputy: ${h.deputy_approved_by ? 'Firmado' : '—'}</span></td><td>${tag(h.effective_status)}${h.revoke_reason && html`<br><span class="small muted">${h.revoke_reason}</span>`}</td></tr>`)}</tbody></table></div>` : empty('documents', 'Sin autorizaciones especiales', 'No existen autorizaciones especiales registradas.') )}
+  </div>`);
+
   on(el, {
-    onn: async () => {
-      if (!a.documents.length) { modal({ title: 'Falta el documento oficial', size: 's', body: html`<p>Primero crea en Documentación un documento de categoría «Autorización» y adjunta el archivo oficial. Después podrás registrarla aquí.</p>`, foot: html`<button class="btn" data-close>Cerrar</button><a class="btn main" href="#/documentos">Ir a Documentación</a>` }); return; }
-      const l = await lookups(); openForm({ title: 'Registrar autorización oficial', fields: [{ name: 'document_id', label: 'Documento oficial', type: 'select', req: true, full: true, blank: 'Selecciona', options: a.documents.map((d) => ({ value: d.id, label: `${d.code} ${d.title}` })) }, { name: 'reference', label: 'Referencia oficial', req: true, max: 80 }, { name: 'authorized_on', label: 'Fecha de la autorización', type: 'date', req: true }, { name: 'responsible_id', label: 'Responsable', type: 'select', req: true, full: true, blank: 'Selecciona', options: people(l) }, { name: 'notes', label: 'Notas', type: 'textarea', full: true }], submit: 'Autorizar artillado', onSubmit: (d) => api.post('/armament/authorize', d), done: 'Artillado autorizado', ...R() });
+    request: () => {
+      if (!a.documents.length) return modal({ title: 'Falta documentación oficial', size: 's', body: html`<p>Primero registra en Documentación un documento de categoría «Autorización» y adjunta el archivo oficial vigente.</p>`, foot: html`<a class="btn main" href="#/documentos">Ir a Documentación</a><button class="btn" data-close>Cerrar</button>` });
+      if (!a.operations.length) return modal({ title: 'Sin operaciones disponibles', size: 's', body: html`<p>Debe existir una operación planificada o en curso antes de solicitar un uso especial.</p>`, foot: html`<a class="btn main" href="#/operaciones">Ir a Operaciones</a><button class="btn" data-close>Cerrar</button>` });
+      if (!a.fleet.length) return modal({ title: 'Sin aeronaves disponibles', size: 's', body: html`<p>No hay aeronaves operativas o en vuelo disponibles para asociar a la solicitud.</p>`, foot: html`<a class="btn main" href="#/flota">Ir a Flota</a><button class="btn" data-close>Cerrar</button>` });
+      if (!responsibleOptions.length) return modal({ title: 'Sin personal habilitado', size: 's', body: html`<p>No hay miembros activos con AD-ARTILLADO vigente. La certificación acredita formación, pero no concede autorización de misión.</p>`, foot: html`<a class="btn main" href="#/certificaciones">Ir a Certificaciones</a><button class="btn" data-close>Cerrar</button>` });
+      const start = new Date(Date.now() + 60 * 60000), end = new Date(Date.now() + 3 * 3600000);
+      const local = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+      openForm({ title: 'Solicitar uso especial de artillado', size: 'l', submit: 'Elevar solicitud', fields: [
+        { name: 'document_id', label: 'Documento oficial vigente', type: 'select', req: true, full: true, blank: 'Selecciona', options: a.documents.map((d) => ({ value: d.id, label: `${d.code} · ${d.title}` })) },
+        { name: 'reference', label: 'Referencia de autorización', req: true, max: 80 },
+        { name: 'operation_id', label: 'Operación', type: 'select', req: true, full: true, blank: 'Selecciona', options: a.operations.map((o) => ({ value: o.id, label: `${o.code} · ${o.title} (${o.status})` })) },
+        { name: 'fleet_id', label: 'Aeronave', type: 'select', req: true, blank: 'Selecciona', options: a.fleet.map((f) => ({ value: f.id, label: `${f.callsign} · ${f.game_model}` })) },
+        { name: 'responsible_id', label: 'Responsable con AD-ARTILLADO vigente', type: 'select', req: true, full: true, blank: 'Selecciona', options: responsibleOptions },
+        { name: 'purpose', label: 'Finalidad del uso especial', type: 'textarea', req: true, full: true, rows: 3, hint: 'Explica el motivo de roleplay y su relación con la operación.' },
+        { name: 'scope', label: 'Alcance y límites de la autorización', type: 'textarea', req: true, full: true, rows: 3, hint: 'Define claramente qué se autoriza y qué queda excluido.' },
+        { name: 'starts_at', label: 'Inicio', type: 'datetime', req: true },
+        { name: 'expires_at', label: 'Fin', type: 'datetime', req: true, hint: 'Máximo seis horas desde el inicio.' },
+      ], values: { starts_at: local(start), expires_at: local(end) }, onSubmit: (d) => api.post('/armament/requests', d), done: 'Solicitud elevada a la cúpula para doble aprobación', ...R() });
     },
-    off: () => ask({ title: 'Suspender artillado', text: 'Se suspenderán también las habilitaciones de artillado vigentes.', label: 'Suspender', fields: [{ name: 'reason', label: 'Motivo', type: 'textarea', req: true, full: true }], onYes: (d) => api.post('/armament/suspend', d), done: 'Artillado suspendido', ...R() }),
+    approve: (d) => openForm({ title: 'Registrar aprobación institucional', size: 's', submit: 'Registrar mi firma', fields: [{ type: 'note', content: html`<p>Tu firma será registrada como <b>${S.me.rank_name}</b>. La solicitud no queda aprobada hasta que existan las firmas independientes de Chief Air y Deputy Chief Air.</p>` }, { name: 'note', label: 'Observación (opcional)', type: 'textarea', full: true }], onSubmit: (f) => api.post(`/armament/requests/${d.id}/approve`, f), done: 'Firma registrada', ...R() }),
+    reject: (d) => openForm({ title: 'Rechazar solicitud', size: 's', submit: 'Rechazar', fields: [{ name: 'reason', label: 'Motivo del rechazo', type: 'textarea', req: true, full: true }], onSubmit: (f) => api.post(`/armament/requests/${d.id}/reject`, f), done: 'Solicitud rechazada', ...R() }),
+    revoke: (d) => openForm({ title: 'Revocar autorización especial', size: 's', submit: 'Revocar', fields: [{ name: 'reason', label: 'Motivo de revocación', type: 'textarea', req: true, full: true }], onSubmit: (f) => api.post(`/armament/requests/${d.id}/revoke`, f), done: 'Autorización revocada', ...R() }),
+    suspend: () => openForm({ title: 'Revocación general de usos especiales', size: 's', submit: 'Revocar todas', fields: [{ type: 'note', content: html`<p class="notice warn">Se desactivarán todas las autorizaciones especiales actualmente vigentes. La suspensión general del artillado seguirá activa.</p>` }, { name: 'reason', label: 'Motivo', type: 'textarea', req: true, full: true }], onSubmit: (f) => api.post('/armament/suspend', f), done: 'Autorizaciones especiales revocadas', ...R() }),
+    incident: () => { location.hash = '#/incidentes-artillado'; },
   });
 }
